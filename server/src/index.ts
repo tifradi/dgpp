@@ -9,6 +9,10 @@ import exchangeRatesRouter from './routes/exchangeRates.js'
 import goldHoldingsRouter from './routes/goldHoldings.js'
 import goldPurchaseAgreementsRouter from './routes/goldPurchaseAgreements.js'
 import indicatorsRouter from './routes/indicators.js'
+import mineralMarketsRouter from './routes/mineralMarkets.js'
+import mineralPricesRouter from './routes/mineralPrices.js'
+import mineralTypesRouter from './routes/mineralTypes.js'
+import miningLicensesRouter from './routes/miningLicenses.js'
 import refineriesRouter from './routes/refineries.js'
 import refineryBatchesRouter from './routes/refineryBatches.js'
 import registrationsRouter from './routes/registrations.js'
@@ -19,6 +23,7 @@ import sellersRouter from './routes/sellers.js'
 import transportationPermitsRouter from './routes/transportationPermits.js'
 import usersRouter from './routes/users.js'
 import { requireAuth } from './middleware/requireAuth.js'
+import { requireRole } from './middleware/requireRole.js'
 
 const app = express()
 const port = process.env.PORT ?? 4000
@@ -33,14 +38,18 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/auth', authRouter)
 app.use('/api/indicators', requireAuth, indicatorsRouter)
 app.use('/api/exchange-rates', requireAuth, exchangeRatesRouter)
-app.use('/api/users', requireAuth, usersRouter)
-app.use('/api/roles', requireAuth, rolesRouter)
-app.use('/api/role-assignments', requireAuth, roleAssignmentsRouter)
+app.use('/api/users', requireAuth, requireRole('Administrator'), usersRouter)
+app.use('/api/roles', requireAuth, requireRole('Administrator'), rolesRouter)
+app.use('/api/role-assignments', requireAuth, requireRole('Administrator'), roleAssignmentsRouter)
 app.use('/api/registrations', requireAuth, registrationsRouter)
 app.use('/api/sellers', requireAuth, sellersRouter)
 app.use('/api/banks', requireAuth, banksRouter)
 app.use('/api/regions', requireAuth, regionsRouter)
 app.use('/api/refineries', requireAuth, refineriesRouter)
+app.use('/api/mineral-types', requireAuth, mineralTypesRouter)
+app.use('/api/mineral-markets', requireAuth, mineralMarketsRouter)
+app.use('/api/mineral-prices', requireAuth, mineralPricesRouter)
+app.use('/api/mining-licenses', requireAuth, miningLicensesRouter)
 app.use('/api/countries', requireAuth, countriesRouter)
 app.use('/api/custodian-institutions', requireAuth, custodianInstitutionsRouter)
 app.use('/api/custodians', requireAuth, custodiansRouter)

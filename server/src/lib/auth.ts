@@ -1,12 +1,18 @@
+import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
+import { db } from './knex.js'
 
 const JWT_SECRET = process.env.JWT_SECRET ?? 'dev-secret-change-me'
 const TOKEN_TTL = '8h'
 
 export interface AuthUser {
+  id: string
   email: string
   displayName: string
   phone: string
+  roles: string[]
+  refineryId: string | null
+  mineralMarketId: string | null
 }
 
 export function signToken(user: AuthUser): string {
@@ -21,23 +27,43 @@ export function verifyToken(token: string): AuthUser | null {
   }
 }
 
+export async function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, 10)
+}
+
 /**
- * Demo credential check, driven by env vars so this template runs without
- * a real user store. Swap the body for a lookup against your users table
- * (with hashed passwords, e.g. bcrypt) when wiring this up for production -
- * the signature (email, password) -> AuthUser | null stays the same, so
- * nothing else in the app needs to change.
+ * Looks up the user by email, verifies the password against its bcrypt
+ * hash, and resolves their role names. Roles are baked into the JWT at
+ * login time (not re-checked per request), so a role change takes effect
+ * on the user's next login rather than immediately.
  */
 export async function authenticateCredentials(
   email: string,
   password: string,
 ): Promise<AuthUser | null> {
-  const demoEmail = process.env.DEMO_EMAIL ?? 'admin@gmail.com'
-  const demoPassword = process.env.DEMO_PASSWORD ?? 'admin@123'
-  const demoPhone = process.env.DEMO_PHONE ?? '+255700000000'
-
-  if (email.toLowerCase() === demoEmail.toLowerCase() && password === demoPassword) {
-    return { email, displayName: email.split('@')[0], phone: demoPhone }
+  const user = await db('users').whereRaw('LOWER(email) = ?', [email.toLowerCase()]).first()
+  if (!user || user.status !== 'active') {
+    return null
   }
-  return null
+
+  const valid = await bcrypt.compare(password, user.password_hash)
+  if (!valid) {
+    return null
+  }
+
+  const roleRows = await db('role_assignments as ra')
+    .join('roles as r', 'ra.role_id', 'r.id')
+    .where('ra.user_id', user.id)
+    .select('r.name')
+  const roles = roleRows.map((r) => r.name as string)
+
+  return {
+    id: user.id,
+    email: user.email,
+    displayName: user.name || user.email.split('@')[0],
+    phone: user.phone ?? '',
+    roles,
+    refineryId: user.refinery_id ?? null,
+    mineralMarketId: user.mineral_market_id ?? null,
+  }
 }

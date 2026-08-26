@@ -1,51 +1,86 @@
 import { Router } from 'express'
-import { nextId, roleAssignments, roles, users, type RoleAssignment } from '../lib/db.js'
+import { nextId } from '../lib/db.js'
+import { db } from '../lib/knex.js'
 
 const router = Router()
 
-function enrich(assignment: RoleAssignment) {
+interface RoleAssignmentRow {
+  id: string
+  user_id: string
+  role_id: string
+  user_name: string
+  user_email: string
+  role_name: string
+  created_at: Date
+}
+
+function toRoleAssignment(row: RoleAssignmentRow) {
   return {
-    ...assignment,
-    userName: users.find((u) => u.id === assignment.userId)?.name ?? 'Unknown user',
-    userEmail: users.find((u) => u.id === assignment.userId)?.email ?? '',
-    roleName: roles.find((r) => r.id === assignment.roleId)?.name ?? 'Unknown role',
+    id: row.id,
+    userId: row.user_id,
+    roleId: row.role_id,
+    userName: row.user_name,
+    userEmail: row.user_email,
+    roleName: row.role_name,
+    createdAt: row.created_at,
   }
 }
 
-router.get('/', (_req, res) => {
-  const enriched = [...roleAssignments]
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .map(enrich)
-  res.json(enriched)
+function assignmentsQuery() {
+  return db<RoleAssignmentRow>('role_assignments as ra')
+    .join('users as u', 'ra.user_id', 'u.id')
+    .join('roles as r', 'ra.role_id', 'r.id')
+    .select(
+      'ra.id',
+      'ra.user_id',
+      'ra.role_id',
+      'ra.created_at',
+      'u.name as user_name',
+      'u.email as user_email',
+      'r.name as role_name',
+    )
+}
+
+router.get('/', async (_req, res) => {
+  const assignments = await assignmentsQuery().orderBy('ra.created_at', 'desc')
+  res.json(assignments.map(toRoleAssignment))
 })
 
-router.post('/', (req, res) => {
+router.post('/', async (req, res) => {
   const { userId, roleId } = req.body ?? {}
   if (typeof userId !== 'string' || !userId || typeof roleId !== 'string' || !roleId) {
     res.status(400).json({ message: 'userId and roleId are required' })
     return
   }
-  if (!users.some((u) => u.id === userId)) {
+  if (!(await db('users').where({ id: userId }).first())) {
     res.status(404).json({ message: 'User not found' })
     return
   }
-  if (!roles.some((r) => r.id === roleId)) {
+  if (!(await db('roles').where({ id: roleId }).first())) {
     res.status(404).json({ message: 'Role not found' })
     return
   }
-  if (roleAssignments.some((a) => a.userId === userId && a.roleId === roleId)) {
+  if (await db('role_assignments').where({ user_id: userId, role_id: roleId }).first()) {
     res.status(409).json({ message: 'This user already has that role' })
     return
   }
 
-  const assignment: RoleAssignment = {
-    id: nextId(),
-    userId,
-    roleId,
-    createdAt: new Date().toISOString(),
+  const id = nextId()
+  await db('role_assignments').insert({ id, user_id: userId, role_id: roleId, created_at: new Date() })
+
+  const row = await assignmentsQuery().where('ra.id', id).first()
+  res.status(201).json(toRoleAssignment(row as RoleAssignmentRow))
+})
+
+/** Revokes a role assignment. */
+router.delete('/:id', async (req, res) => {
+  const existing = await db('role_assignments').where({ id: req.params.id }).first()
+  if (!existing) {
+    res.status(404).json({ message: 'Role assignment not found' })
+    return
   }
-  roleAssignments.push(assignment)
-  res.status(201).json(enrich(assignment))
+  await db('role_assignments').where({ id: req.params.id }).delete()
+  res.json({ ok: true })
 })
 
 export default router

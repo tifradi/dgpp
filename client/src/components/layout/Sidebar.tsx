@@ -1,5 +1,7 @@
 import type { ComponentType } from 'react'
 import { NavLink } from 'react-router-dom'
+import { useAuth } from '../../context/AuthContext'
+import { getNavTier } from '../../lib/navScope'
 import { GoldCoinIcon } from '../ui/GoldCoinIcon'
 
 function SellersIcon() {
@@ -64,6 +66,18 @@ function CustodiansIcon() {
 
 function GoldHoldingsIcon() {
   return <GoldCoinIcon className="h-4.5 w-4.5" />
+}
+
+function MineralPricesIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path
+        d="M12.6 3.5h6.4a1 1 0 0 1 1 1v6.4a1 1 0 0 1-.3.7l-8.6 8.6a1 1 0 0 1-1.4 0l-6.4-6.4a1 1 0 0 1 0-1.4l8.6-8.6a1 1 0 0 1 .7-.3Z"
+        strokeLinejoin="round"
+      />
+      <circle cx="16.5" cy="7.5" r="1.5" />
+    </svg>
+  )
 }
 
 function DashboardIcon() {
@@ -161,8 +175,19 @@ interface NavSection {
   items: NavItem[]
 }
 
-const SECTIONS: NavSection[] = [
-  { items: [{ to: '/', label: 'Dashboard', icon: DashboardIcon, end: true }] },
+const DASHBOARD_SECTION: NavSection = {
+  items: [{ to: '/', label: 'Dashboard', icon: DashboardIcon, end: true }],
+}
+
+const PROCESS_ITEMS = {
+  goldRegistration: { to: '/processes/permits', label: 'Gold Registration', icon: PermitIcon },
+  refineryReceiving: { to: '/processes/refinery-batches', label: 'Refinery Receiving', icon: ReceivingIcon },
+  purchaseAgreements: { to: '/processes/agreements', label: 'Purchase Agreements', icon: AgreementIcon },
+  clientRegistration: { to: '/processes/client-registration', label: 'Client Registration', icon: ClipboardIcon },
+}
+
+const FULL_SECTIONS: NavSection[] = [
+  DASHBOARD_SECTION,
   {
     title: 'Administration',
     items: [
@@ -179,6 +204,7 @@ const SECTIONS: NavSection[] = [
       { to: '/banks', label: 'Banks', icon: BanksIcon },
       { to: '/regions', label: 'Regions', icon: RegionsIcon },
       { to: '/custodians', label: 'Custodians', icon: CustodiansIcon },
+      { to: '/mineral-prices', label: 'Mineral Prices', icon: MineralPricesIcon },
     ],
   },
   {
@@ -188,15 +214,38 @@ const SECTIONS: NavSection[] = [
   {
     title: 'Processes',
     items: [
-      { to: '/processes/permits', label: 'Gold Registration', icon: PermitIcon },
-      { to: '/processes/refinery-batches', label: 'Refinery Receiving', icon: ReceivingIcon },
-      { to: '/processes/agreements', label: 'Purchase Agreements', icon: AgreementIcon },
-      { to: '/processes/client-registration', label: 'Client Registration', icon: ClipboardIcon },
+      PROCESS_ITEMS.goldRegistration,
+      PROCESS_ITEMS.refineryReceiving,
+      PROCESS_ITEMS.purchaseAgreements,
+      PROCESS_ITEMS.clientRegistration,
     ],
   },
 ]
 
+const MINING_COMMISSION_SECTIONS: NavSection[] = [
+  DASHBOARD_SECTION,
+  {
+    title: 'Processes',
+    items: [PROCESS_ITEMS.goldRegistration, PROCESS_ITEMS.refineryReceiving, PROCESS_ITEMS.purchaseAgreements],
+  },
+]
+
+const MARKET_SECTIONS: NavSection[] = [{ title: 'Processes', items: [PROCESS_ITEMS.goldRegistration] }]
+
+const REFINERY_SECTIONS: NavSection[] = [{ title: 'Processes', items: [PROCESS_ITEMS.refineryReceiving] }]
+
 export function Sidebar() {
+  const { user } = useAuth()
+  const tier = getNavTier(user?.roles ?? [])
+  const sections =
+    tier === 'mining-commission'
+      ? MINING_COMMISSION_SECTIONS
+      : tier === 'market'
+        ? MARKET_SECTIONS
+        : tier === 'refinery'
+          ? REFINERY_SECTIONS
+          : FULL_SECTIONS
+
   return (
     <aside className="flex h-screen w-64 shrink-0 flex-col bg-charcoal-900 text-white">
       <div className="flex items-center gap-3 bg-gradient-to-br from-gold-500 to-gold-600 px-5 py-5">
@@ -210,7 +259,7 @@ export function Sidebar() {
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4">
-        {SECTIONS.map((section, i) => (
+        {sections.map((section, i) => (
           <div key={section.title ?? `section-${i}`} className={i > 0 ? 'mt-6' : ''}>
             {section.title && (
               <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-white/40">

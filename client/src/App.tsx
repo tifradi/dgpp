@@ -13,6 +13,10 @@ import { CountriesList } from './pages/custodians/CountriesList'
 import { CustodiansList } from './pages/custodians/CustodiansList'
 import { InstitutionsList } from './pages/custodians/InstitutionsList'
 import { GoldHoldingsList } from './pages/goldHoldings/GoldHoldingsList'
+import { MineralPricesList } from './pages/mineralPrices/MineralPricesList'
+import { MineralMarketsList } from './pages/minerals/MineralMarketsList'
+import { MineralTypesList } from './pages/minerals/MineralTypesList'
+import { MiningLicensesList } from './pages/minerals/MiningLicensesList'
 import { ClientRegistrationDetail } from './pages/processes/ClientRegistrationDetail'
 import { ClientRegistrationList } from './pages/processes/ClientRegistrationList'
 import { ClientRegistrationNew } from './pages/processes/ClientRegistrationNew'
@@ -67,6 +71,10 @@ function App() {
             <Route path="/processes/client-registration/:id" element={<ClientRegistrationDetail />} />
             <Route path="/processes/permits" element={<PermitsList />} />
             <Route path="/processes/permits/new" element={<PermitNew />} />
+            <Route path="/mineral-types" element={<MineralTypesList />} />
+            <Route path="/mineral-markets" element={<MineralMarketsList />} />
+            <Route path="/mining-licenses" element={<MiningLicensesList />} />
+            <Route path="/mineral-prices" element={<MineralPricesList />} />
             <Route path="/processes/refinery-batches" element={<RefineryBatchesList />} />
             <Route path="/processes/refinery-batches/new" element={<RefineryBatchNew />} />
             <Route path="/processes/refinery-batches/:id" element={<RefineryBatchDetail />} />

@@ -1,0 +1,54 @@
+/**
+ * Client-side nav tiering, related to but distinct from server/src/lib
+ * /scope.ts's GLOBAL_ROLES (which governs unfiltered data access - Mining
+ * Commission Officer is "global" there). Here it gets its own trimmed nav
+ * tier instead of the full Bank of Tanzania one, so it's listed separately
+ * below rather than folded into this list. Not a security boundary itself
+ * (the server enforces the real one) - this just keeps the UI from showing
+ * a scoped user pages/data they'll be rejected from anyway.
+ */
+const BOT_GLOBAL_ROLES = [
+  'Administrator',
+  'GFO',
+  'Verifier1',
+  'Verifier2',
+  'Verifier3',
+  'Deputy Governor EFP',
+  'Payments Officer',
+  'Verification Officer',
+]
+
+export type NavTier = 'global' | 'mining-commission' | 'market' | 'refinery'
+
+export function getNavTier(roles: string[]): NavTier {
+  if (roles.includes('Mining Commission Officer')) return 'mining-commission'
+  if (roles.some((r) => BOT_GLOBAL_ROLES.includes(r))) return 'global'
+  if (roles.includes('Market Registrar')) return 'market'
+  if (roles.includes('Refinery Receiving') || roles.includes('Refinery Results')) return 'refinery'
+  return 'global'
+}
+
+export function getHomePath(tier: NavTier): string {
+  switch (tier) {
+    case 'market':
+      return '/processes/permits'
+    case 'refinery':
+      return '/processes/refinery-batches'
+    default:
+      return '/'
+  }
+}
+
+/** null means unrestricted - every route is allowed. */
+export function getAllowedPrefixes(tier: NavTier): string[] | null {
+  switch (tier) {
+    case 'market':
+      return ['/processes/permits']
+    case 'refinery':
+      return ['/processes/refinery-batches', '/mineral-prices']
+    case 'mining-commission':
+      return ['/', '/processes/permits', '/processes/refinery-batches', '/processes/agreements', '/mineral-prices']
+    default:
+      return null
+  }
+}

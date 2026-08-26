@@ -12,9 +12,13 @@ export interface ExchangeRate {
 }
 
 export interface AuthUser {
+  id: string
   email: string
   displayName: string
   phone: string
+  roles: string[]
+  refineryId: string | null
+  mineralMarketId: string | null
 }
 
 export interface OtpChallenge {
@@ -142,6 +146,11 @@ export interface AppUser {
   id: string
   name: string
   email: string
+  phone: string
+  refineryId: string | null
+  refineryName: string | null
+  mineralMarketId: string | null
+  mineralMarketName: string | null
   status: 'active' | 'disabled'
   createdAt: string
 }
@@ -167,8 +176,35 @@ export function getUsers() {
   return getJson<AppUser[]>('/api/users')
 }
 
-export function createUser(name: string, email: string) {
-  return postJsonAuthed<AppUser>('/api/users', { name, email })
+export function createUser(
+  name: string,
+  email: string,
+  phone: string,
+  password: string,
+  refineryId?: string,
+  mineralMarketId?: string,
+) {
+  return postJsonAuthed<AppUser>('/api/users', { name, email, phone, password, refineryId, mineralMarketId })
+}
+
+export function updateUser(
+  id: string,
+  input: { name: string; email: string; phone: string; refineryId?: string; mineralMarketId?: string },
+) {
+  return putJsonAuthed<AppUser>(`/api/users/${id}`, input)
+}
+
+export function resetUserPassword(id: string, password: string) {
+  return postJsonAuthed<{ ok: true }>(`/api/users/${id}/reset-password`, { password })
+}
+
+/** Soft delete - disables the user rather than removing its record. */
+export function deactivateUser(id: string) {
+  return deleteAuthed<AppUser>(`/api/users/${id}`)
+}
+
+export function activateUser(id: string) {
+  return postJsonAuthed<AppUser>(`/api/users/${id}/activate`, {})
 }
 
 export function getRoles() {
@@ -185,6 +221,11 @@ export function getRoleAssignments() {
 
 export function createRoleAssignment(userId: string, roleId: string) {
   return postJsonAuthed<RoleAssignment>('/api/role-assignments', { userId, roleId })
+}
+
+/** Revokes a role assignment. */
+export function deleteRoleAssignment(id: string) {
+  return deleteAuthed<{ ok: true }>(`/api/role-assignments/${id}`)
 }
 
 // --- Processes: client registration ----------------------------------
@@ -487,15 +528,18 @@ export interface TransportationPermit {
   sellerId: string
   sellerName: string
   holderName: string
-  mineralType: string
+  mineralTypeId: string
+  mineralTypeName: string
   netWeightKg: number
   grossWeightKg: number | null
-  producedAt: string | null
+  producedAtId: string | null
+  producedAtCode: string | null
   regionId: string | null
   regionName: string | null
   districtId: string | null
   districtName: string | null
-  mineralMarket: string | null
+  mineralMarketId: string | null
+  mineralMarketName: string | null
   totalValueTzs: number | null
   royaltyPaidTzs: number | null
   destinationType: PermitDestinationType
@@ -508,6 +552,17 @@ export interface TransportationPermit {
   validityDays: number | null
   issuedDate: string | null
   authorizedOfficerName: string | null
+  holderLicenseNo: string | null
+  holderAddress: string | null
+  packageCount: number | null
+  processingWeightBeforeKg: number | null
+  processingWeightAfterKg: number | null
+  purchasePeriodFrom: string | null
+  purchasePeriodTo: string | null
+  hivLevyTzs: number | null
+  cifPaidTzs: number | null
+  receiptNo: string | null
+  mcSealsNo: string | null
   status: 'in_transit' | 'received'
   createdAt: string
 }
@@ -530,14 +585,13 @@ export function getTransportationPermits(filter?: {
 export interface NewPermitInput {
   permitNo: string
   sellerId: string
-  holderName: string
-  mineralType: string
+  mineralTypeId: string
   netWeightKg: string
   grossWeightKg: string
-  producedAt: string
+  producedAtId?: string
   regionId: string
   districtId: string
-  mineralMarket: string
+  mineralMarketId: string
   totalValueTzs: string
   royaltyPaidTzs: string
   destinationType: PermitDestinationType
@@ -547,6 +601,15 @@ export interface NewPermitInput {
   validityDays: string
   issuedDate: string
   authorizedOfficerName: string
+  packageCount: string
+  processingWeightBeforeKg: string
+  processingWeightAfterKg: string
+  purchasePeriodFrom: string
+  purchasePeriodTo: string
+  hivLevyTzs: string
+  cifPaidTzs: string
+  receiptNo: string
+  mcSealsNo: string
 }
 
 export function createPermit(input: NewPermitInput) {
@@ -556,6 +619,77 @@ export function createPermit(input: NewPermitInput) {
 /** Seller-to-seller movement: destination seller confirms custody directly. */
 export function receivePermit(id: string) {
   return postJsonAuthed<TransportationPermit>(`/api/transportation-permits/${id}/receive`, {})
+}
+
+// --- Registry: mineral types & markets ----------------------------------
+
+export interface MineralType {
+  id: string
+  name: string
+  status: 'active' | 'inactive'
+  createdAt: string
+}
+
+export function getMineralTypes() {
+  return getJson<MineralType[]>('/api/mineral-types')
+}
+
+export function createMineralType(name: string) {
+  return postJsonAuthed<MineralType>('/api/mineral-types', { name })
+}
+
+export function deactivateMineralType(id: string) {
+  return deleteAuthed<MineralType>(`/api/mineral-types/${id}`)
+}
+
+export function activateMineralType(id: string) {
+  return postJsonAuthed<MineralType>(`/api/mineral-types/${id}/activate`, {})
+}
+
+export interface MineralMarket {
+  id: string
+  name: string
+  status: 'active' | 'inactive'
+  createdAt: string
+}
+
+export function getMineralMarkets() {
+  return getJson<MineralMarket[]>('/api/mineral-markets')
+}
+
+export function createMineralMarket(name: string) {
+  return postJsonAuthed<MineralMarket>('/api/mineral-markets', { name })
+}
+
+export function deactivateMineralMarket(id: string) {
+  return deleteAuthed<MineralMarket>(`/api/mineral-markets/${id}`)
+}
+
+export function activateMineralMarket(id: string) {
+  return postJsonAuthed<MineralMarket>(`/api/mineral-markets/${id}/activate`, {})
+}
+
+export interface MiningLicense {
+  id: string
+  code: string
+  status: 'active' | 'inactive'
+  createdAt: string
+}
+
+export function getMiningLicenses() {
+  return getJson<MiningLicense[]>('/api/mining-licenses')
+}
+
+export function createMiningLicense(code: string) {
+  return postJsonAuthed<MiningLicense>('/api/mining-licenses', { code })
+}
+
+export function deactivateMiningLicense(id: string) {
+  return deleteAuthed<MiningLicense>(`/api/mining-licenses/${id}`)
+}
+
+export function activateMiningLicense(id: string) {
+  return postJsonAuthed<MiningLicense>(`/api/mining-licenses/${id}/activate`, {})
 }
 
 // --- Processes: refinery batches (receiving + results) -----------------
@@ -575,6 +709,18 @@ export interface RefineryBatch {
   createdAt: string
 }
 
+export interface RefineryResultItem {
+  id: string
+  resultId: string
+  mineralTypeId: string
+  mineralTypeName: string
+  meltedWeightGrams: number
+  purityPercent: number
+  pricePerGramTzs: number | null
+  fineWeightGrams: number
+  totalValueTzs: number | null
+}
+
 export interface RefineryResult {
   id: string
   batchId: string
@@ -586,6 +732,7 @@ export interface RefineryResult {
   decision: 'agreed' | 'disputed'
   resultDate: string
   notes: string | null
+  items: RefineryResultItem[]
   createdAt: string
 }
 
@@ -614,20 +761,46 @@ export function createRefineryBatch(input: {
   return postJsonAuthed<RefineryBatch>('/api/refinery-batches', input)
 }
 
+export interface NewRefineryResultItemInput {
+  mineralTypeId: string
+  meltedWeightGrams: string
+  purityPercent: string
+  pricePerGramTzs: string
+}
+
 export function createRefineryResult(
   batchId: string,
   input: {
-    meltedWeightGrams: string
-    purityPercent: string
-    fineWeightGrams: string
-    pricePerGramTzs: string
-    totalValueTzs: string
     decision: 'agreed' | 'disputed'
     resultDate: string
     notes: string
+    items: NewRefineryResultItemInput[]
   },
 ) {
   return postJsonAuthed<RefineryResult>(`/api/refinery-batches/${batchId}/results`, input)
+}
+
+// --- Mineral prices (daily reference price per mineral) -----------------
+
+export interface MineralPrice {
+  id: string
+  mineralTypeId: string
+  mineralTypeName: string
+  priceDate: string
+  pricePerGramTzs: number
+  createdAt: string
+}
+
+export function getMineralPrices(filter?: { mineralTypeId?: string; date?: string }) {
+  const params = new URLSearchParams()
+  if (filter?.mineralTypeId) params.set('mineralTypeId', filter.mineralTypeId)
+  if (filter?.date) params.set('date', filter.date)
+  const qs = params.toString()
+  return getJson<MineralPrice[]>(`/api/mineral-prices${qs ? `?${qs}` : ''}`)
+}
+
+export function upsertMineralPrice(input: { mineralTypeId: string; priceDate: string; pricePerGramTzs: string }) {
+  return postJsonAuthed<MineralPrice>('/api/mineral-prices', input)
 }
 
 // --- Processes: gold purchase agreements --------------------------------
@@ -652,6 +825,19 @@ export interface AgreementPayment {
   paidDate: string
   paymentReference: string | null
   paidBy: string | null
+}
+
+/** Maker-checker-approver payment chain: gfo -> verifier1 -> final (routed by TZS value). */
+export type ApprovalStep = 'gfo' | 'verifier1' | 'final'
+
+export interface AgreementApproval {
+  id: string
+  step: ApprovalStep
+  requiredRole: string
+  approvedByUserId: string | null
+  approvedByName: string | null
+  approvedAt: string | null
+  notes: string | null
 }
 
 export interface GoldPurchaseAgreement {
@@ -679,6 +865,7 @@ export interface GoldPurchaseAgreement {
   bankOfficialDate: string | null
   stage: PaymentStage
   payment: AgreementPayment | null
+  approvals: AgreementApproval[]
   createdAt: string
 }
 
@@ -710,9 +897,9 @@ export function createGoldPurchaseAgreement(input: NewAgreementInput) {
   return postJsonAuthed<GoldPurchaseAgreement>('/api/gold-purchase-agreements', input)
 }
 
-/** Demo-only: stands in for real staff verification integrations (received -> verification -> processing_payment only). */
-export function advanceAgreementStage(id: string) {
-  return postJsonAuthed<GoldPurchaseAgreement>(`/api/gold-purchase-agreements/${id}/advance-stage`, {})
+/** Approves one step of the maker-checker-approver chain; requires the acting user to hold that step's required role. */
+export function approveAgreementStep(id: string, step: ApprovalStep, notes: string) {
+  return postJsonAuthed<GoldPurchaseAgreement>(`/api/gold-purchase-agreements/${id}/approvals/${step}/approve`, { notes })
 }
 
 /** Records the actual payment and moves processing_payment -> payment_completed. */

@@ -4,7 +4,15 @@ import { StageBadge } from '../../../components/process/StageBadge'
 import { StageTracker } from '../../../components/process/StageTracker'
 import { Button } from '../../../components/ui/Button'
 import { PageHeader } from '../../../components/ui/PageHeader'
-import { advanceAgreementStage, getGoldPurchaseAgreement, payAgreement, type GoldPurchaseAgreement } from '../../../lib/api'
+import { useAuth } from '../../../context/AuthContext'
+import {
+  approveAgreementStep,
+  getGoldPurchaseAgreement,
+  payAgreement,
+  type AgreementApproval,
+  type ApprovalStep,
+  type GoldPurchaseAgreement,
+} from '../../../lib/api'
 
 const inputClass =
   'mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 text-sm outline-none focus:border-navy-700'
@@ -12,6 +20,109 @@ const labelClass = 'text-sm font-medium text-ink'
 
 function formatTzs(amount: number): string {
   return new Intl.NumberFormat('en-TZ', { maximumFractionDigits: 0 }).format(amount)
+}
+
+const APPROVAL_ORDER: ApprovalStep[] = ['gfo', 'verifier1', 'final']
+
+function stepLabel(approval: AgreementApproval): string {
+  if (approval.step === 'gfo') return 'GFO verification'
+  if (approval.step === 'verifier1') return 'Verifier1 review'
+  return `Final approval — ${approval.requiredRole}`
+}
+
+function ApprovalChain({
+  agreement,
+  onApproved,
+}: {
+  agreement: GoldPurchaseAgreement
+  onApproved: (updated: GoldPurchaseAgreement) => void
+}) {
+  const { user } = useAuth()
+  const [actingStep, setActingStep] = useState<ApprovalStep | null>(null)
+  const [notes, setNotes] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const byStep = new Map(agreement.approvals.map((a) => [a.step, a]))
+  const nextStep = APPROVAL_ORDER.find((step) => !byStep.get(step)?.approvedAt) ?? null
+
+  async function handleApprove(step: ApprovalStep) {
+    setSubmitting(true)
+    setError(null)
+    try {
+      const updated = await approveAgreementStep(agreement.id, step, notes)
+      onApproved(updated)
+      setActingStep(null)
+      setNotes('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to record approval')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="mb-8 rounded-md border border-border bg-surface p-6 shadow-sm">
+      <h2 className="mb-5 text-sm font-semibold uppercase tracking-wide text-ink-muted">
+        Payment approval chain
+      </h2>
+      <ul className="flex flex-col gap-4">
+        {APPROVAL_ORDER.map((step) => {
+          const approval = byStep.get(step)
+          if (!approval) return null
+          const approved = Boolean(approval.approvedAt)
+          const canAct = !approved && step === nextStep && (user?.roles ?? []).includes(approval.requiredRole)
+
+          return (
+            <li key={step} className="rounded-md border border-border p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-semibold text-navy-900">{stepLabel(approval)}</p>
+                  <p className="text-xs text-ink-muted">Requires: {approval.requiredRole}</p>
+                </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                    approved ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                  }`}
+                >
+                  {approved ? 'Approved' : 'Pending'}
+                </span>
+              </div>
+
+              {approved && (
+                <p className="mt-2 text-xs text-ink-muted">
+                  {approval.approvedByName ? `Approved by ${approval.approvedByName}` : 'Approved'}
+                  {approval.approvedAt && ` on ${new Date(approval.approvedAt).toLocaleString()}`}
+                  {approval.notes && <> — {approval.notes}</>}
+                </p>
+              )}
+
+              {canAct && actingStep !== step && (
+                <div className="mt-3">
+                  <Button variant="ghost" onClick={() => setActingStep(step)}>
+                    Approve →
+                  </Button>
+                </div>
+              )}
+
+              {canAct && actingStep === step && (
+                <div className="mt-3 flex items-end gap-3">
+                  <div className="flex-1">
+                    <label className={labelClass}>Notes (optional)</label>
+                    <input value={notes} onChange={(e) => setNotes(e.target.value)} className={inputClass} />
+                  </div>
+                  <Button onClick={() => handleApprove(step)} disabled={submitting}>
+                    {submitting ? 'Approving…' : 'Confirm approval'}
+                  </Button>
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {error && <p className="mt-4 text-sm font-medium text-red-600">{error}</p>}
+    </div>
+  )
 }
 
 function PaySellerForm({
@@ -116,7 +227,6 @@ export function AgreementDetail() {
   const { id } = useParams<{ id: string }>()
   const [agreement, setAgreement] = useState<GoldPurchaseAgreement | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [advancing, setAdvancing] = useState(false)
 
   function load() {
     if (!id) return
@@ -126,20 +236,6 @@ export function AgreementDetail() {
   }
 
   useEffect(load, [id])
-
-  async function handleAdvance() {
-    if (!id) return
-    setAdvancing(true)
-    setError(null)
-    try {
-      const updated = await advanceAgreementStage(id)
-      setAgreement(updated)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to advance stage')
-    } finally {
-      setAdvancing(false)
-    }
-  }
 
   if (error && !agreement) {
     return <p className="text-sm font-medium text-red-600">{error}</p>
@@ -168,25 +264,16 @@ export function AgreementDetail() {
           </div>
         )}
 
-        {agreement.stage !== 'processing_payment' && agreement.stage !== 'payment_completed' && (
-          <div className="mt-6 rounded-md border border-dashed border-gold-500 bg-gold-100 px-4 py-3 text-xs text-navy-900">
-            <strong>Demo action</strong> - in production, this stage advances automatically once
-            Bank of Tanzania staff verify the agreement. This button stands in for that until those
-            integrations are connected.
-            <div className="mt-2">
-              <Button variant="ghost" onClick={handleAdvance} disabled={advancing}>
-                {advancing ? 'Advancing…' : 'Advance to next stage →'}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {agreement.stage === 'processing_payment' && (
-          <PaySellerForm agreement={agreement} onPaid={setAgreement} />
-        )}
-
         {error && <p className="mt-4 text-sm font-medium text-red-600">{error}</p>}
       </div>
+
+      <ApprovalChain agreement={agreement} onApproved={setAgreement} />
+
+      {agreement.stage === 'processing_payment' && (
+        <div className="mb-8">
+          <PaySellerForm agreement={agreement} onPaid={setAgreement} />
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="rounded-md border border-border bg-surface p-6 shadow-sm">

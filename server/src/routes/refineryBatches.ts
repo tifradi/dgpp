@@ -1,8 +1,14 @@
-import { Router } from 'express'
+import { Router, type Request } from 'express'
 import { nextId } from '../lib/db.js'
 import { db } from '../lib/knex.js'
+import { hasGlobalAccess } from '../lib/scope.js'
 
 const router = Router()
+
+function isRefineryScoped(req: Request): boolean {
+  const roles = req.user?.roles ?? []
+  return !hasGlobalAccess(req.user) && (roles.includes('Refinery Receiving') || roles.includes('Refinery Results'))
+}
 
 interface BatchRow {
   id: string
@@ -37,6 +43,49 @@ interface ResultRow {
   result_date: string
   notes: string | null
   created_at: Date
+}
+
+interface ItemRow {
+  id: string
+  result_id: string
+  mineral_type_id: string
+  mineral_type_name: string
+  melted_weight_grams: string
+  purity_percent: string
+  price_per_gram_tzs: string | null
+  fine_weight_grams: string
+  total_value_tzs: string | null
+}
+
+function toItem(row: ItemRow) {
+  return {
+    id: row.id,
+    resultId: row.result_id,
+    mineralTypeId: row.mineral_type_id,
+    mineralTypeName: row.mineral_type_name,
+    meltedWeightGrams: Number(row.melted_weight_grams),
+    purityPercent: Number(row.purity_percent),
+    pricePerGramTzs: row.price_per_gram_tzs === null ? null : Number(row.price_per_gram_tzs),
+    fineWeightGrams: Number(row.fine_weight_grams),
+    totalValueTzs: row.total_value_tzs === null ? null : Number(row.total_value_tzs),
+  }
+}
+
+async function getItemsByResult(resultIds: string[]): Promise<Map<string, ReturnType<typeof toItem>[]>> {
+  if (resultIds.length === 0) return new Map()
+  const rows = await db<ItemRow>('refinery_result_items as i')
+    .join('mineral_types as mt', 'i.mineral_type_id', 'mt.id')
+    .whereIn('i.result_id', resultIds)
+    .select('i.*', 'mt.name as mineral_type_name')
+    .orderBy('i.created_at', 'asc')
+
+  const map = new Map<string, ReturnType<typeof toItem>[]>()
+  for (const row of rows) {
+    const list = map.get(row.result_id) ?? []
+    list.push(toItem(row))
+    map.set(row.result_id, list)
+  }
+  return map
 }
 
 function batchesQuery() {
@@ -79,8 +128,12 @@ function toResult(row: ResultRow) {
   }
 }
 
-router.get('/', async (_req, res) => {
-  const batches = await batchesQuery().orderBy('b.created_at', 'desc')
+router.get('/', async (req, res) => {
+  let query = batchesQuery()
+  if (isRefineryScoped(req)) {
+    query = query.where('b.refinery_id', req.user!.refineryId)
+  }
+  const batches = await query.orderBy('b.created_at', 'desc')
   const counts = batches.length
     ? await db('refinery_batch_permits')
         .whereIn(
@@ -97,7 +150,7 @@ router.get('/', async (_req, res) => {
 
 router.get('/:id', async (req, res) => {
   const batchRow = await batchesQuery().where('b.id', req.params.id).first()
-  if (!batchRow) {
+  if (!batchRow || (isRefineryScoped(req) && batchRow.refinery_id !== req.user!.refineryId)) {
     res.status(404).json({ message: 'Refinery batch not found' })
     return
   }
@@ -108,6 +161,7 @@ router.get('/:id', async (req, res) => {
   const results = await db<ResultRow>('refinery_results')
     .where({ batch_id: req.params.id })
     .orderBy('created_at', 'desc')
+  const itemsByResult = await getItemsByResult(results.map((r) => r.id))
 
   res.json({
     ...toBatch(batchRow, permits.length),
@@ -117,7 +171,7 @@ router.get('/:id', async (req, res) => {
       holderName: p.holder_name,
       netWeightKg: Number(p.net_weight_kg),
     })),
-    results: results.map(toResult),
+    results: results.map((r) => ({ ...toResult(r), items: itemsByResult.get(r.id) ?? [] })),
   })
 })
 
@@ -130,6 +184,14 @@ router.post('/', async (req, res) => {
   }
   if (typeof refineryId !== 'string' || !refineryId.trim()) {
     res.status(400).json({ message: 'Refinery is required' })
+    return
+  }
+  if (!(req.user?.roles ?? []).includes('Refinery Receiving')) {
+    res.status(403).json({ message: 'Only Refinery Receiving staff can record a receiving' })
+    return
+  }
+  if (req.user?.refineryId !== refineryId) {
+    res.status(403).json({ message: 'You can only receive shipments for your own refinery' })
     return
   }
   if (typeof sellerId !== 'string' || !sellerId.trim()) {
@@ -220,25 +282,17 @@ router.post('/:id/results', async (req, res) => {
     res.status(404).json({ message: 'Refinery batch not found' })
     return
   }
+  if (!(req.user?.roles ?? []).includes('Refinery Results')) {
+    res.status(403).json({ message: 'Only Refinery Results staff can record a result' })
+    return
+  }
+  if (req.user?.refineryId !== batch.refinery_id) {
+    res.status(403).json({ message: 'You can only record results for your own refinery' })
+    return
+  }
 
-  const { meltedWeightGrams, purityPercent, fineWeightGrams, pricePerGramTzs, totalValueTzs, decision, resultDate, notes } =
-    req.body ?? {}
+  const { decision, resultDate, notes, items } = req.body ?? {}
 
-  const melted = Number(meltedWeightGrams)
-  const purity = Number(purityPercent)
-  const fine = Number(fineWeightGrams)
-  if (!Number.isFinite(melted) || melted <= 0) {
-    res.status(400).json({ message: 'Melted weight (grams) must be a positive number' })
-    return
-  }
-  if (!Number.isFinite(purity) || purity <= 0 || purity > 100) {
-    res.status(400).json({ message: 'Purity (%) must be between 0 and 100' })
-    return
-  }
-  if (!Number.isFinite(fine) || fine <= 0) {
-    res.status(400).json({ message: 'Fine weight (grams) must be a positive number' })
-    return
-  }
   if (decision !== 'agreed' && decision !== 'disputed') {
     res.status(400).json({ message: 'Decision must be either "agreed" or "disputed"' })
     return
@@ -247,18 +301,80 @@ router.post('/:id/results', async (req, res) => {
     res.status(400).json({ message: 'A valid result date is required' })
     return
   }
+  const itemList: unknown[] = Array.isArray(items) ? items : []
+  if (itemList.length === 0) {
+    res.status(400).json({ message: 'At least one mineral item is required' })
+    return
+  }
 
-  const price = pricePerGramTzs === undefined || pricePerGramTzs === null || pricePerGramTzs === '' ? null : Number(pricePerGramTzs)
-  const totalValue = totalValueTzs === undefined || totalValueTzs === null || totalValueTzs === '' ? null : Number(totalValueTzs)
+  type ParsedItem = {
+    mineralTypeId: string
+    meltedWeightGrams: number
+    purityPercent: number
+    pricePerGramTzs: number | null
+    fineWeightGrams: number
+    totalValueTzs: number | null
+  }
+  const parsedItems: ParsedItem[] = []
 
+  for (const raw of itemList) {
+    const item = raw as Record<string, unknown>
+    const mineralTypeId = item.mineralTypeId
+    if (typeof mineralTypeId !== 'string' || !mineralTypeId.trim()) {
+      res.status(400).json({ message: 'Each item requires a mineral type' })
+      return
+    }
+    const melted = Number(item.meltedWeightGrams)
+    if (!Number.isFinite(melted) || melted <= 0) {
+      res.status(400).json({ message: 'Melted weight (grams) must be a positive number for every item' })
+      return
+    }
+    const purity = Number(item.purityPercent)
+    if (!Number.isFinite(purity) || purity <= 0 || purity > 100) {
+      res.status(400).json({ message: 'Purity (%) must be between 0 and 100 for every item' })
+      return
+    }
+    const mineralType = await db('mineral_types').where({ id: mineralTypeId }).first()
+    if (!mineralType) {
+      res.status(400).json({ message: 'Selected mineral type does not exist' })
+      return
+    }
+
+    const priceRow = await db('mineral_prices')
+      .where({ mineral_type_id: mineralTypeId, price_date: resultDate })
+      .first()
+    let price: number | null
+    if (priceRow) {
+      price = Number(priceRow.price_per_gram_tzs)
+    } else {
+      const submittedPrice = Number(item.pricePerGramTzs)
+      price = Number.isFinite(submittedPrice) && submittedPrice > 0 ? submittedPrice : null
+    }
+
+    const fineWeight = melted * (purity / 100)
+    const totalValue = price === null ? null : fineWeight * price
+
+    parsedItems.push({
+      mineralTypeId,
+      meltedWeightGrams: melted,
+      purityPercent: purity,
+      pricePerGramTzs: price,
+      fineWeightGrams: fineWeight,
+      totalValueTzs: totalValue,
+    })
+  }
+
+  const primary = parsedItems[0]
   const result = {
     id: nextId(),
     batch_id: req.params.id,
-    melted_weight_grams: melted,
-    purity_percent: purity,
-    fine_weight_grams: fine,
-    price_per_gram_tzs: price,
-    total_value_tzs: totalValue,
+    melted_weight_grams: parsedItems.reduce((sum, i) => sum + i.meltedWeightGrams, 0),
+    purity_percent: primary.purityPercent,
+    fine_weight_grams: parsedItems.reduce((sum, i) => sum + i.fineWeightGrams, 0),
+    price_per_gram_tzs: primary.pricePerGramTzs,
+    total_value_tzs: parsedItems.some((i) => i.totalValueTzs === null)
+      ? null
+      : parsedItems.reduce((sum, i) => sum + (i.totalValueTzs ?? 0), 0),
     decision,
     result_date: resultDate,
     notes: typeof notes === 'string' && notes.trim() ? notes.trim() : null,
@@ -267,13 +383,27 @@ router.post('/:id/results', async (req, res) => {
 
   await db.transaction(async (trx) => {
     await trx('refinery_results').insert(result)
+    await trx('refinery_result_items').insert(
+      parsedItems.map((i) => ({
+        id: nextId(),
+        result_id: result.id,
+        mineral_type_id: i.mineralTypeId,
+        melted_weight_grams: i.meltedWeightGrams,
+        purity_percent: i.purityPercent,
+        price_per_gram_tzs: i.pricePerGramTzs,
+        fine_weight_grams: i.fineWeightGrams,
+        total_value_tzs: i.totalValueTzs,
+        created_at: new Date(),
+      })),
+    )
     await trx('refinery_batches')
       .where({ id: req.params.id })
       .update({ status: decision === 'agreed' ? 'agreed' : 'disputed' })
   })
 
   const row = await db<ResultRow>('refinery_results').where({ id: result.id }).first()
-  res.status(201).json(toResult(row as ResultRow))
+  const itemsByResult = await getItemsByResult([result.id])
+  res.status(201).json({ ...toResult(row as ResultRow), items: itemsByResult.get(result.id) ?? [] })
 })
 
 export default router

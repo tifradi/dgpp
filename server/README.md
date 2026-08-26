@@ -15,28 +15,44 @@ user's email and registered phone number.
 `GET /api/indicators` and `GET /api/exchange-rates` also require a bearer
 token.
 
-Demo credentials, hardcoded for now while in development (override via env):
-`DEMO_EMAIL` (default `admin@gmail.com`), `DEMO_PASSWORD` (default
-`admin@123`), `DEMO_PHONE` (default `+255700000000`). The client's login
-form pre-fills these same values - see the `DEV_EMAIL`/`DEV_PASSWORD`
-constants in `client/src/pages/Login.tsx` and remove both sides before
-shipping. OTP codes are logged to the console via
-`src/lib/notify.ts` instead of actually being emailed/texted — swap that
-file for a real email provider (e.g. nodemailer/SES) and SMS provider
-(e.g. Twilio/Africa's Talking) when going to production.
-`src/lib/auth.ts#authenticateCredentials` is the other swap point — replace
-it with a real user-store lookup (hashed passwords) when there's a database.
+Credentials are checked against the real `users` table (`src/lib/auth.ts#authenticateCredentials`):
+email lookup (case-insensitive, must be `status: 'active'`), then a bcrypt
+compare against `password_hash`. On success, the user's role names (from
+`role_assignments`/`roles`) are resolved and baked into the JWT alongside
+`id`/`email`/`phone` — see `AuthUser` in `src/lib/auth.ts`. Because roles are
+baked in at login rather than re-checked per request, a role change takes
+effect on that user's *next* login, not immediately. `DEMO_EMAIL`/
+`DEMO_PASSWORD`/`DEMO_PHONE` env vars are no longer read at request time;
+they only name the seeded admin account (see Administration below), which
+the client's login form still pre-fills via the `DEV_EMAIL`/`DEV_PASSWORD`
+constants in `client/src/pages/Login.tsx` — remove both sides before
+shipping. OTP codes are logged to the console via `src/lib/notify.ts`
+instead of actually being emailed/texted — swap that file for a real email
+provider (e.g. nodemailer/SES) and SMS provider (e.g. Twilio/Africa's
+Talking) when going to production.
 
 ## Administration
 
-In-memory (resets on restart - see `src/lib/db.ts`) CRUD for access
-management, seeded with an Administrator/Verification Officer/Payments
-Officer role set and a `System Administrator` user matching the demo
-login above.
+Real per-user accounts backed by MySQL (`users`/`roles`/`role_assignments`
+tables), seeded via `seeds/006_users_roles.cjs` with an
+Administrator/Verification Officer/Payments Officer/GFO/Verifier1/
+Verifier2/Verifier3/Deputy Governor EFP role set (the last five exist for
+the maker-checker-approver payment chain) and a `System Administrator`
+user (`admin@gmail.com` / `admin@123`, bcrypt-hashed) holding the
+Administrator role. `GET /api/users`, `GET/POST /api/roles`, and
+`GET/POST/DELETE /api/role-assignments` are gated by
+`requireRole('Administrator')` (`src/middleware/requireRole.ts`) — only an
+authenticated user whose JWT carries that role can reach them; everyone
+else gets a 403. No other route is role-gated yet.
 
-- `GET/POST /api/users` — `{ name, email }`
-- `GET/POST /api/roles` — `{ name, description }`
-- `GET/POST /api/role-assignments` — `{ userId, roleId }`
+- `GET/POST /api/users` — `{ name, email, phone, password }` (password
+  hashed on create, min 6 chars). `POST /api/users/:id/reset-password` —
+  `{ password }`. `DELETE /api/users/:id` — idempotent soft delete
+  (`status: 'disabled'`; disabled users can no longer authenticate).
+  `POST /api/users/:id/activate` reverses it.
+- `GET/POST /api/roles` — `{ name, description }`.
+- `GET/POST /api/role-assignments` — `{ userId, roleId }`.
+  `DELETE /api/role-assignments/:id` revokes it.
 
 ## Client registration (gold assay submissions)
 
@@ -130,7 +146,24 @@ larger seller before eventually reaching a refinery) - exactly one of
 `in_transit`, flips to `received` once the destination takes custody.
 `POST /api/transportation-permits/:id/receive` - only for
 `destinationType: "seller"`: the destination seller confirms custody
-directly (no receipt/assay - only refineries do that).
+directly (no receipt/assay - only refineries do that). `mineralTypeId`
+(required) and `mineralMarketId` (optional) reference the two lookups
+below rather than free text.
+
+**Mineral types / mineral markets / mining licenses (registries)** —
+`GET/POST /api/mineral-types`, `GET/POST /api/mineral-markets`,
+`GET/POST /api/mining-licenses`, all three with `DELETE /:id`
+(idempotent soft delete - `status: inactive`) and `POST /:id/activate`.
+Mineral types/markets seeded with `Gold`/`Silver` and the three markets
+named in the sample documents (`seeds/005_mineral_lookups.cjs`); mining
+licenses (Primary Mining License / production-site codes) start empty -
+not seeded, since a wrong PML code would be actively misleading rather
+than just a placeholder. Reached from the Gold Registration form via
+"Manage mineral types"/"Manage mineral markets"/"Manage mining licenses"
+links (routed, but not in the main sidebar - same treatment as
+Custodians' Countries/Institutions). The permit's `mineralTypeId`
+(required), `mineralMarketId` (optional), `producedAtId` (optional)
+reference these three rather than free text.
 
 **2. Refinery batches (receiving)** — `GET/POST /api/refinery-batches`,
 `GET /api/refinery-batches/:id`. Consolidates one or more `in_transit`

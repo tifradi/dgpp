@@ -1,12 +1,17 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Button } from '../../../components/ui/Button'
 import { PageHeader } from '../../../components/ui/PageHeader'
+import { useAuth } from '../../../context/AuthContext'
 import {
   createPermit,
+  getMineralMarkets,
+  getMineralTypes,
   getRefineries,
   getRegions,
   getSellers,
+  type MineralMarket,
+  type MineralType,
   type PermitDestinationType,
   type Refinery,
   type Region,
@@ -18,16 +23,18 @@ const inputClass =
 const labelClass = 'text-sm font-medium text-ink'
 
 export function PermitNew() {
+  const { user } = useAuth()
+  const canRegister = (user?.roles ?? []).includes('Market Registrar')
+  const lockedMarketId = canRegister ? (user?.mineralMarketId ?? '') : ''
+
   const [permitNo, setPermitNo] = useState('')
   const [sellerId, setSellerId] = useState('')
-  const [holderName, setHolderName] = useState('')
-  const [mineralType, setMineralType] = useState('Gold')
+  const [mineralTypeId, setMineralTypeId] = useState('')
   const [netWeightKg, setNetWeightKg] = useState('')
   const [grossWeightKg, setGrossWeightKg] = useState('')
-  const [producedAt, setProducedAt] = useState('')
   const [regionId, setRegionId] = useState('')
   const [districtId, setDistrictId] = useState('')
-  const [mineralMarket, setMineralMarket] = useState('')
+  const [mineralMarketId, setMineralMarketId] = useState(lockedMarketId)
   const [totalValueTzs, setTotalValueTzs] = useState('')
   const [royaltyPaidTzs, setRoyaltyPaidTzs] = useState('')
   const [destinationType, setDestinationType] = useState<PermitDestinationType>('refinery')
@@ -37,10 +44,21 @@ export function PermitNew() {
   const [validityDays, setValidityDays] = useState('7')
   const [issuedDate, setIssuedDate] = useState(new Date().toISOString().slice(0, 10))
   const [authorizedOfficerName, setAuthorizedOfficerName] = useState('')
+  const [packageCount, setPackageCount] = useState('1')
+  const [processingWeightBeforeKg, setProcessingWeightBeforeKg] = useState('')
+  const [processingWeightAfterKg, setProcessingWeightAfterKg] = useState('')
+  const [purchasePeriodFrom, setPurchasePeriodFrom] = useState('')
+  const [purchasePeriodTo, setPurchasePeriodTo] = useState('')
+  const [hivLevyTzs, setHivLevyTzs] = useState('')
+  const [cifPaidTzs, setCifPaidTzs] = useState('')
+  const [receiptNo, setReceiptNo] = useState('')
+  const [mcSealsNo, setMcSealsNo] = useState('')
 
   const [sellers, setSellers] = useState<Seller[]>([])
   const [refineries, setRefineries] = useState<Refinery[]>([])
   const [regions, setRegions] = useState<Region[]>([])
+  const [mineralTypes, setMineralTypes] = useState<MineralType[]>([])
+  const [mineralMarkets, setMineralMarkets] = useState<MineralMarket[]>([])
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const navigate = useNavigate()
@@ -55,9 +73,16 @@ export function PermitNew() {
     getRegions()
       .then(setRegions)
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load regions'))
+    getMineralTypes()
+      .then((all) => setMineralTypes(all.filter((t) => t.status === 'active')))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load mineral types'))
+    getMineralMarkets()
+      .then((all) => setMineralMarkets(all.filter((m) => m.status === 'active')))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load mineral markets'))
   }, [])
 
   const selectedRegion = regions.find((r) => r.id === regionId)
+  const selectedSeller = sellers.find((s) => s.id === sellerId)
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -67,14 +92,12 @@ export function PermitNew() {
       const permit = await createPermit({
         permitNo,
         sellerId,
-        holderName,
-        mineralType,
+        mineralTypeId,
         netWeightKg,
         grossWeightKg,
-        producedAt,
         regionId,
         districtId,
-        mineralMarket,
+        mineralMarketId,
         totalValueTzs,
         royaltyPaidTzs,
         destinationType,
@@ -84,6 +107,15 @@ export function PermitNew() {
         validityDays,
         issuedDate,
         authorizedOfficerName,
+        packageCount,
+        processingWeightBeforeKg,
+        processingWeightAfterKg,
+        purchasePeriodFrom,
+        purchasePeriodTo,
+        hivLevyTzs,
+        cifPaidTzs,
+        receiptNo,
+        mcSealsNo,
       })
       navigate('/processes/permits', { replace: true, state: { createdId: permit.id } })
     } catch (err) {
@@ -98,7 +130,24 @@ export function PermitNew() {
       <PageHeader
         title="Register Gold & Grant Permit"
         description="Registers gold brought to market and grants the transportation permit moving it on - to a refinery, or to a larger seller."
+        action={
+          <div className="flex items-center gap-4 text-sm font-semibold text-navy-700">
+            <Link to="/mineral-types" className="hover:text-gold-600">
+              Manage mineral types
+            </Link>
+            <Link to="/mineral-markets" className="hover:text-gold-600">
+              Manage mineral markets
+            </Link>
+          </div>
+        }
       />
+
+      {!canRegister && (
+        <div className="mb-6 rounded-md border border-dashed border-gold-500 bg-gold-100 px-4 py-3 text-sm text-navy-900">
+          You don't hold the <strong>Market Registrar</strong> role for a mineral market, so you can review this
+          form but can't register gold or grant a permit.
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="max-w-4xl rounded-md border border-border bg-surface p-6 shadow-sm">
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -110,7 +159,7 @@ export function PermitNew() {
           </div>
           <div>
             <label htmlFor="sellerId" className={labelClass}>
-              Seller (registering this gold)
+              Permit granted to
             </label>
             <select id="sellerId" value={sellerId} onChange={(e) => setSellerId(e.target.value)} required className={inputClass}>
               <option value="">Select a seller…</option>
@@ -122,22 +171,63 @@ export function PermitNew() {
             </select>
           </div>
           <div>
-            <label htmlFor="holderName" className={labelClass}>
-              Permit granted to
+            <label htmlFor="holderLicenseNo" className={labelClass}>
+              Holder&apos;s license no.
             </label>
             <input
-              id="holderName"
-              value={holderName}
-              onChange={(e) => setHolderName(e.target.value)}
-              required
-              className={inputClass}
+              id="holderLicenseNo"
+              value={selectedSeller?.miningDealerLicenseNo ?? ''}
+              placeholder={selectedSeller ? undefined : 'Select a seller first'}
+              disabled
+              readOnly
+              className={`${inputClass} cursor-not-allowed text-ink-muted`}
             />
           </div>
           <div>
-            <label htmlFor="mineralType" className={labelClass}>
+            <label htmlFor="holderAddress" className={labelClass}>
+              Holder&apos;s address / phone
+            </label>
+            <input
+              id="holderAddress"
+              value={selectedSeller?.postalAddress || selectedSeller?.phone || ''}
+              placeholder={selectedSeller ? undefined : 'Select a seller first'}
+              disabled
+              readOnly
+              className={`${inputClass} cursor-not-allowed text-ink-muted`}
+            />
+          </div>
+          <div>
+            <label htmlFor="mineralTypeId" className={labelClass}>
               Mineral type
             </label>
-            <input id="mineralType" value={mineralType} onChange={(e) => setMineralType(e.target.value)} className={inputClass} />
+            <select
+              id="mineralTypeId"
+              value={mineralTypeId}
+              onChange={(e) => setMineralTypeId(e.target.value)}
+              required
+              className={inputClass}
+            >
+              <option value="">Select a mineral type…</option>
+              {mineralTypes.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="packageCount" className={labelClass}>
+              Package count
+            </label>
+            <input
+              id="packageCount"
+              type="number"
+              min="1"
+              step="1"
+              value={packageCount}
+              onChange={(e) => setPackageCount(e.target.value)}
+              className={inputClass}
+            />
           </div>
           <div>
             <label htmlFor="netWeightKg" className={labelClass}>
@@ -169,10 +259,32 @@ export function PermitNew() {
             />
           </div>
           <div>
-            <label htmlFor="producedAt" className={labelClass}>
-              Produced at (license code)
+            <label htmlFor="processingWeightBeforeKg" className={labelClass}>
+              Processing weight - before (kg)
             </label>
-            <input id="producedAt" value={producedAt} onChange={(e) => setProducedAt(e.target.value)} className={inputClass} />
+            <input
+              id="processingWeightBeforeKg"
+              type="number"
+              step="0.00001"
+              min="0"
+              value={processingWeightBeforeKg}
+              onChange={(e) => setProcessingWeightBeforeKg(e.target.value)}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label htmlFor="processingWeightAfterKg" className={labelClass}>
+              Processing weight - after (kg)
+            </label>
+            <input
+              id="processingWeightAfterKg"
+              type="number"
+              step="0.00001"
+              min="0"
+              value={processingWeightAfterKg}
+              onChange={(e) => setProcessingWeightAfterKg(e.target.value)}
+              className={inputClass}
+            />
           </div>
           <div>
             <label htmlFor="regionId" className={labelClass}>
@@ -215,15 +327,23 @@ export function PermitNew() {
             </select>
           </div>
           <div>
-            <label htmlFor="mineralMarket" className={labelClass}>
-              Purchased at (mineral market)
+            <label htmlFor="mineralMarketId" className={labelClass}>
+              Registering market
             </label>
-            <input
-              id="mineralMarket"
-              value={mineralMarket}
-              onChange={(e) => setMineralMarket(e.target.value)}
+            <select
+              id="mineralMarketId"
+              value={mineralMarketId}
+              onChange={(e) => setMineralMarketId(e.target.value)}
+              disabled={canRegister}
               className={inputClass}
-            />
+            >
+              <option value="">Select a mineral market…</option>
+              {mineralMarkets.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
           </div>
           <div>
             <label htmlFor="totalValueTzs" className={labelClass}>
@@ -252,6 +372,46 @@ export function PermitNew() {
               onChange={(e) => setRoyaltyPaidTzs(e.target.value)}
               className={inputClass}
             />
+          </div>
+          <div>
+            <label htmlFor="hivLevyTzs" className={labelClass}>
+              HIV response levy (TZS)
+            </label>
+            <input
+              id="hivLevyTzs"
+              type="number"
+              step="0.01"
+              min="0"
+              value={hivLevyTzs}
+              onChange={(e) => setHivLevyTzs(e.target.value)}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label htmlFor="cifPaidTzs" className={labelClass}>
+              CIF paid (TZS)
+            </label>
+            <input
+              id="cifPaidTzs"
+              type="number"
+              step="0.01"
+              min="0"
+              value={cifPaidTzs}
+              onChange={(e) => setCifPaidTzs(e.target.value)}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label htmlFor="receiptNo" className={labelClass}>
+              Receipt no.
+            </label>
+            <input id="receiptNo" value={receiptNo} onChange={(e) => setReceiptNo(e.target.value)} className={inputClass} />
+          </div>
+          <div>
+            <label htmlFor="mcSealsNo" className={labelClass}>
+              MC seals no.
+            </label>
+            <input id="mcSealsNo" value={mcSealsNo} onChange={(e) => setMcSealsNo(e.target.value)} className={inputClass} />
           </div>
           <div>
             <label htmlFor="destinationType" className={labelClass}>
@@ -346,6 +506,30 @@ export function PermitNew() {
             />
           </div>
           <div>
+            <label htmlFor="purchasePeriodFrom" className={labelClass}>
+              Purchase period - from
+            </label>
+            <input
+              id="purchasePeriodFrom"
+              type="date"
+              value={purchasePeriodFrom}
+              onChange={(e) => setPurchasePeriodFrom(e.target.value)}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label htmlFor="purchasePeriodTo" className={labelClass}>
+              Purchase period - to
+            </label>
+            <input
+              id="purchasePeriodTo"
+              type="date"
+              value={purchasePeriodTo}
+              onChange={(e) => setPurchasePeriodTo(e.target.value)}
+              className={inputClass}
+            />
+          </div>
+          <div>
             <label htmlFor="authorizedOfficerName" className={labelClass}>
               Authorized officer
             </label>
@@ -364,7 +548,7 @@ export function PermitNew() {
           </p>
         )}
 
-        <Button type="submit" disabled={submitting} className="mt-6">
+        <Button type="submit" disabled={submitting || !canRegister} className="mt-6">
           {submitting ? 'Registering…' : 'Register gold & grant permit'}
         </Button>
       </form>

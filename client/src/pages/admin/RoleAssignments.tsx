@@ -3,6 +3,7 @@ import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
 import {
   createRoleAssignment,
+  deleteRoleAssignment,
   getRoleAssignments,
   getRoles,
   getUsers,
@@ -19,6 +20,7 @@ export function AdminRoleAssignments() {
   const [roleId, setRoleId] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [revokingId, setRevokingId] = useState<string | null>(null)
 
   function load() {
     getRoleAssignments()
@@ -44,6 +46,19 @@ export function AdminRoleAssignments() {
       setError(err instanceof Error ? err.message : 'Failed to assign role')
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  async function handleRevoke(id: string) {
+    setRevokingId(id)
+    setError(null)
+    try {
+      await deleteRoleAssignment(id)
+      setAssignments((prev) => prev.filter((a) => a.id !== id))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to revoke role')
+    } finally {
+      setRevokingId(null)
     }
   }
 
@@ -111,6 +126,7 @@ export function AdminRoleAssignments() {
               <th className="px-4 py-3 font-medium">User</th>
               <th className="px-4 py-3 font-medium">Role</th>
               <th className="px-4 py-3 font-medium">Assigned</th>
+              <th className="px-4 py-3 font-medium" />
             </tr>
           </thead>
           <tbody>
@@ -124,11 +140,21 @@ export function AdminRoleAssignments() {
                 <td className="px-4 py-3 text-ink-muted">
                   {new Date(a.createdAt).toLocaleDateString()}
                 </td>
+                <td className="px-4 py-3 text-right">
+                  <button
+                    type="button"
+                    onClick={() => handleRevoke(a.id)}
+                    disabled={revokingId === a.id}
+                    className="font-semibold text-navy-700 hover:text-gold-600"
+                  >
+                    {revokingId === a.id ? 'Revoking…' : 'Revoke'}
+                  </button>
+                </td>
               </tr>
             ))}
             {assignments.length === 0 && (
               <tr>
-                <td colSpan={3} className="px-4 py-6 text-center text-ink-muted">
+                <td colSpan={4} className="px-4 py-6 text-center text-ink-muted">
                   No role assignments yet.
                 </td>
               </tr>

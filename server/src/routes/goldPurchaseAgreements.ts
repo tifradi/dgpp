@@ -4,7 +4,58 @@ import { db } from '../lib/knex.js'
 
 const router = Router()
 
-const STAGE_ORDER = ['received', 'verification', 'processing_payment', 'payment_completed'] as const
+const APPROVAL_STEPS = ['gfo', 'verifier1', 'final'] as const
+type ApprovalStep = (typeof APPROVAL_STEPS)[number]
+
+const VERIFIER2_MAX = 5_000_000_000
+const VERIFIER3_MAX = 10_000_000_000
+
+function requiredFinalRole(totalValueTzs: number): string {
+  if (totalValueTzs <= VERIFIER2_MAX) return 'Verifier2'
+  if (totalValueTzs <= VERIFIER3_MAX) return 'Verifier3'
+  return 'Deputy Governor EFP'
+}
+
+interface ApprovalRow {
+  id: string
+  agreement_id: string
+  step: ApprovalStep
+  required_role: string
+  approved_by_user_id: string | null
+  approved_by_name: string | null
+  approved_at: Date | null
+  notes: string | null
+}
+
+function toApproval(row: ApprovalRow) {
+  return {
+    id: row.id,
+    step: row.step,
+    requiredRole: row.required_role,
+    approvedByUserId: row.approved_by_user_id,
+    approvedByName: row.approved_by_name,
+    approvedAt: row.approved_at,
+    notes: row.notes,
+  }
+}
+
+/** Batched: one query for all agreements' approval rows, grouped by agreement_id. */
+async function getApprovalsByAgreement(agreementIds: string[]): Promise<Map<string, ReturnType<typeof toApproval>[]>> {
+  if (agreementIds.length === 0) return new Map()
+  const rows = await db<ApprovalRow>('agreement_approvals as ap')
+    .leftJoin('users as u', 'ap.approved_by_user_id', 'u.id')
+    .whereIn('ap.agreement_id', agreementIds)
+    .select('ap.*', 'u.name as approved_by_name')
+    .orderBy('ap.created_at', 'asc')
+
+  const map = new Map<string, ReturnType<typeof toApproval>[]>()
+  for (const row of rows) {
+    const list = map.get(row.agreement_id) ?? []
+    list.push(toApproval(row))
+    map.set(row.agreement_id, list)
+  }
+  return map
+}
 
 interface AgreementRow {
   id: string
@@ -117,7 +168,8 @@ function toAgreement(row: AgreementRow) {
 
 router.get('/', async (_req, res) => {
   const agreements = await agreementsQuery().orderBy('a.created_at', 'desc')
-  res.json(agreements.map(toAgreement))
+  const approvalsByAgreement = await getApprovalsByAgreement(agreements.map((a) => a.id))
+  res.json(agreements.map((row) => ({ ...toAgreement(row), approvals: approvalsByAgreement.get(row.id) ?? [] })))
 })
 
 /** Agreed refinery results with no GPA yet, to populate a "create agreement" picker. */
@@ -156,7 +208,8 @@ router.get('/:id', async (req, res) => {
     res.status(404).json({ message: 'Gold purchase agreement not found' })
     return
   }
-  res.json(toAgreement(row))
+  const approvalsByAgreement = await getApprovalsByAgreement([row.id])
+  res.json({ ...toAgreement(row), approvals: approvalsByAgreement.get(row.id) ?? [] })
 })
 
 router.post('/', async (req, res) => {
@@ -196,6 +249,12 @@ router.post('/', async (req, res) => {
   }
   if (result.decision !== 'agreed') {
     res.status(400).json({ message: 'An agreement can only be created from a refinery result the seller agreed to' })
+    return
+  }
+  if (result.total_value_tzs === null || result.total_value_tzs === undefined) {
+    res.status(400).json({
+      message: 'The selected refinery result has no total value (TZS) recorded - it must be set before an agreement can be created',
+    })
     return
   }
   const existingAgreement = await db('gold_purchase_agreements').where({ result_id: resultId }).first()
@@ -248,43 +307,95 @@ router.post('/', async (req, res) => {
     created_at: now,
     updated_at: now,
   }
-  await db('gold_purchase_agreements').insert(agreement)
+
+  const finalRole = requiredFinalRole(Number(result.total_value_tzs))
+  await db.transaction(async (trx) => {
+    await trx('gold_purchase_agreements').insert(agreement)
+    await trx('agreement_approvals').insert([
+      { id: nextId(), agreement_id: agreement.id, step: 'gfo', required_role: 'GFO' },
+      { id: nextId(), agreement_id: agreement.id, step: 'verifier1', required_role: 'Verifier1' },
+      { id: nextId(), agreement_id: agreement.id, step: 'final', required_role: finalRole },
+    ])
+  })
 
   const row = await agreementsQuery().where('a.id', agreement.id).first()
-  res.status(201).json(toAgreement(row as AgreementRow))
+  const approvalsByAgreement = await getApprovalsByAgreement([agreement.id])
+  res.status(201).json({ ...toAgreement(row as AgreementRow), approvals: approvalsByAgreement.get(agreement.id) ?? [] })
 })
 
 /**
- * Demo-only: stands in for the real internal-review integrations. Only
- * covers received -> verification -> processing_payment; the final step
- * to payment_completed requires actual payment details and goes through
- * POST /:id/pay instead.
+ * Maker-checker-approver payment chain: gfo -> verifier1 -> final (routed
+ * to Verifier2/Verifier3/Deputy Governor EFP by the agreement's TZS value,
+ * fixed at creation time). Approving the last step reaching processing_payment
+ * is what unlocks POST /:id/pay.
  */
-router.post('/:id/advance-stage', async (req, res) => {
-  const agreement = await db('gold_purchase_agreements').where({ id: req.params.id }).first()
+router.post('/:id/approvals/:step/approve', async (req, res) => {
+  const { id, step } = req.params
+  if (!APPROVAL_STEPS.includes(step as ApprovalStep)) {
+    res.status(400).json({ message: 'Invalid approval step' })
+    return
+  }
+
+  const agreement = await db('gold_purchase_agreements').where({ id }).first()
   if (!agreement) {
     res.status(404).json({ message: 'Gold purchase agreement not found' })
     return
   }
 
-  const currentIndex = STAGE_ORDER.indexOf(agreement.stage)
-  if (currentIndex === -1 || agreement.stage === 'processing_payment' || agreement.stage === 'payment_completed') {
-    res.status(400).json({
-      message:
-        agreement.stage === 'payment_completed'
-          ? 'This agreement has already reached its final stage'
-          : 'Reaching payment_completed requires recording an actual payment - use Pay Seller instead',
-    })
+  const approvals = await db<ApprovalRow>('agreement_approvals').where({ agreement_id: id })
+  const byStep = new Map(approvals.map((a) => [a.step, a]))
+  const target = byStep.get(step as ApprovalStep)
+  if (!target) {
+    res.status(404).json({ message: 'Approval step not found for this agreement' })
+    return
+  }
+  if (target.approved_at) {
+    res.status(409).json({ message: 'This step has already been approved' })
+    return
+  }
+  if (step === 'verifier1' && !byStep.get('gfo')?.approved_at) {
+    res.status(400).json({ message: 'GFO must verify before Verifier1 can review' })
+    return
+  }
+  if (step === 'final' && !byStep.get('verifier1')?.approved_at) {
+    res.status(400).json({ message: 'Verifier1 must review before final approval' })
     return
   }
 
-  const nextStage = STAGE_ORDER[currentIndex + 1]
-  await db('gold_purchase_agreements')
-    .where({ id: req.params.id })
-    .update({ stage: nextStage, updated_at: new Date() })
+  const roles = req.user?.roles ?? []
+  if (!roles.includes(target.required_role)) {
+    res.status(403).json({ message: `Only a ${target.required_role} can approve this step` })
+    return
+  }
 
-  const row = await agreementsQuery().where('a.id', req.params.id).first()
-  res.json(toAgreement(row as AgreementRow))
+  const { notes } = req.body ?? {}
+  const now = new Date()
+
+  await db.transaction(async (trx) => {
+    await trx('agreement_approvals').where({ id: target.id }).update({
+      approved_by_user_id: req.user!.id,
+      approved_at: now,
+      notes: typeof notes === 'string' && notes.trim() ? notes.trim() : null,
+    })
+
+    let nextStage: string | null = null
+    if (step === 'gfo' && agreement.stage === 'received') {
+      nextStage = 'verification'
+    } else if (step !== 'gfo' && agreement.stage === 'verification') {
+      const verifier1Done = step === 'verifier1' ? true : Boolean(byStep.get('verifier1')?.approved_at)
+      const finalDone = step === 'final' ? true : Boolean(byStep.get('final')?.approved_at)
+      if (verifier1Done && finalDone) {
+        nextStage = 'processing_payment'
+      }
+    }
+    if (nextStage) {
+      await trx('gold_purchase_agreements').where({ id }).update({ stage: nextStage, updated_at: now })
+    }
+  })
+
+  const row = await agreementsQuery().where('a.id', id).first()
+  const approvalsByAgreement = await getApprovalsByAgreement([id])
+  res.json({ ...toAgreement(row as AgreementRow), approvals: approvalsByAgreement.get(id) ?? [] })
 })
 
 /**
@@ -335,7 +446,8 @@ router.post('/:id/pay', async (req, res) => {
   })
 
   const row = await agreementsQuery().where('a.id', req.params.id).first()
-  res.json(toAgreement(row as AgreementRow))
+  const approvalsByAgreement = await getApprovalsByAgreement([req.params.id])
+  res.json({ ...toAgreement(row as AgreementRow), approvals: approvalsByAgreement.get(req.params.id) ?? [] })
 })
 
 export default router

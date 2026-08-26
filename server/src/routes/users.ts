@@ -1,32 +1,192 @@
 import { Router } from 'express'
-import { nextId, users, type User } from '../lib/db.js'
+import { nextId } from '../lib/db.js'
+import { hashPassword } from '../lib/auth.js'
+import { db } from '../lib/knex.js'
 
 const router = Router()
 
-router.get('/', (_req, res) => {
-  res.json([...users].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+interface UserRow {
+  id: string
+  name: string
+  email: string
+  phone: string | null
+  refinery_id: string | null
+  refinery_name: string | null
+  mineral_market_id: string | null
+  mineral_market_name: string | null
+  status: string
+  created_at: Date
+}
+
+function usersQuery() {
+  return db<UserRow>('users as u')
+    .leftJoin('refineries as r', 'u.refinery_id', 'r.id')
+    .leftJoin('mineral_markets as mm', 'u.mineral_market_id', 'mm.id')
+    .select('u.*', 'r.name as refinery_name', 'mm.name as mineral_market_name')
+}
+
+function toUser(row: UserRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    phone: row.phone ?? '',
+    refineryId: row.refinery_id,
+    refineryName: row.refinery_name,
+    mineralMarketId: row.mineral_market_id,
+    mineralMarketName: row.mineral_market_name,
+    status: row.status,
+    createdAt: row.created_at,
+  }
+}
+
+router.get('/', async (_req, res) => {
+  const users = await usersQuery().orderBy('u.created_at', 'desc')
+  res.json(users.map(toUser))
 })
 
-router.post('/', (req, res) => {
-  const { name, email } = req.body ?? {}
+router.post('/', async (req, res) => {
+  const { name, email, phone, password, refineryId, mineralMarketId } = req.body ?? {}
   if (typeof name !== 'string' || !name.trim() || typeof email !== 'string' || !email.trim()) {
     res.status(400).json({ message: 'Name and email are required' })
     return
   }
-  if (users.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
+  if (typeof password !== 'string' || password.length < 6) {
+    res.status(400).json({ message: 'Password must be at least 6 characters' })
+    return
+  }
+
+  const existing = await db('users').whereRaw('LOWER(email) = ?', [email.trim().toLowerCase()]).first()
+  if (existing) {
     res.status(409).json({ message: 'A user with this email already exists' })
     return
   }
 
-  const user: User = {
-    id: nextId(),
+  const hasRefinery = typeof refineryId === 'string' && refineryId.trim().length > 0
+  if (hasRefinery) {
+    const refinery = await db('refineries').where({ id: refineryId }).first()
+    if (!refinery) {
+      res.status(400).json({ message: 'Selected refinery does not exist' })
+      return
+    }
+  }
+  const hasMarket = typeof mineralMarketId === 'string' && mineralMarketId.trim().length > 0
+  if (hasMarket) {
+    const market = await db('mineral_markets').where({ id: mineralMarketId }).first()
+    if (!market) {
+      res.status(400).json({ message: 'Selected mineral market does not exist' })
+      return
+    }
+  }
+
+  const passwordHash = await hashPassword(password)
+  const id = nextId()
+  await db('users').insert({
+    id,
     name: name.trim(),
     email: email.trim(),
+    phone: typeof phone === 'string' && phone.trim() ? phone.trim() : null,
+    refinery_id: hasRefinery ? refineryId : null,
+    mineral_market_id: hasMarket ? mineralMarketId : null,
+    password_hash: passwordHash,
     status: 'active',
-    createdAt: new Date().toISOString(),
+    created_at: new Date(),
+  })
+
+  const row = await usersQuery().where('u.id', id).first()
+  res.status(201).json(toUser(row as UserRow))
+})
+
+router.put('/:id', async (req, res) => {
+  const existing = await db('users').where({ id: req.params.id }).first()
+  if (!existing) {
+    res.status(404).json({ message: 'User not found' })
+    return
   }
-  users.push(user)
-  res.status(201).json(user)
+
+  const { name, email, phone, refineryId, mineralMarketId } = req.body ?? {}
+  if (typeof name !== 'string' || !name.trim() || typeof email !== 'string' || !email.trim()) {
+    res.status(400).json({ message: 'Name and email are required' })
+    return
+  }
+
+  const duplicate = await db('users')
+    .whereRaw('LOWER(email) = ?', [email.trim().toLowerCase()])
+    .whereNot({ id: req.params.id })
+    .first()
+  if (duplicate) {
+    res.status(409).json({ message: 'A user with this email already exists' })
+    return
+  }
+
+  const hasRefinery = typeof refineryId === 'string' && refineryId.trim().length > 0
+  if (hasRefinery) {
+    const refinery = await db('refineries').where({ id: refineryId }).first()
+    if (!refinery) {
+      res.status(400).json({ message: 'Selected refinery does not exist' })
+      return
+    }
+  }
+  const hasMarket = typeof mineralMarketId === 'string' && mineralMarketId.trim().length > 0
+  if (hasMarket) {
+    const market = await db('mineral_markets').where({ id: mineralMarketId }).first()
+    if (!market) {
+      res.status(400).json({ message: 'Selected mineral market does not exist' })
+      return
+    }
+  }
+
+  await db('users')
+    .where({ id: req.params.id })
+    .update({
+      name: name.trim(),
+      email: email.trim(),
+      phone: typeof phone === 'string' && phone.trim() ? phone.trim() : null,
+      refinery_id: hasRefinery ? refineryId : null,
+      mineral_market_id: hasMarket ? mineralMarketId : null,
+    })
+
+  const row = await usersQuery().where('u.id', req.params.id).first()
+  res.json(toUser(row as UserRow))
+})
+
+router.post('/:id/reset-password', async (req, res) => {
+  const existing = await db('users').where({ id: req.params.id }).first()
+  if (!existing) {
+    res.status(404).json({ message: 'User not found' })
+    return
+  }
+  const { password } = req.body ?? {}
+  if (typeof password !== 'string' || password.length < 6) {
+    res.status(400).json({ message: 'Password must be at least 6 characters' })
+    return
+  }
+  const passwordHash = await hashPassword(password)
+  await db('users').where({ id: req.params.id }).update({ password_hash: passwordHash })
+  res.json({ ok: true })
+})
+
+/** Idempotent soft delete - disabled users can no longer authenticate. */
+router.delete('/:id', async (req, res) => {
+  const existing = await db('users').where({ id: req.params.id }).first()
+  if (!existing) {
+    res.status(404).json({ message: 'User not found' })
+    return
+  }
+  await db('users').where({ id: req.params.id }).update({ status: 'disabled' })
+  const row = await usersQuery().where('u.id', req.params.id).first()
+  res.json(toUser(row as UserRow))
+})
+
+router.post('/:id/activate', async (req, res) => {
+  const existing = await db('users').where({ id: req.params.id }).first()
+  if (!existing) {
+    res.status(404).json({ message: 'User not found' })
+    return
+  }
+  await db('users').where({ id: req.params.id }).update({ status: 'active' })
+  const row = await usersQuery().where('u.id', req.params.id).first()
+  res.json(toUser(row as UserRow))
 })
 
 export default router
