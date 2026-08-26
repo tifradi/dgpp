@@ -1,0 +1,42 @@
+@import 'tailwindcss';
+
+/*
+ * Design tokens derived from the Bank of Tanzania public website
+ * (bot.go.tz): navy/gold institutional palette, sans-serif type,
+ * dual-logo header, card + data-table content patterns.
+ */
+@theme {
+  --font-sans: 'Segoe UI', system-ui, Roboto, sans-serif;
+
+  --color-navy-950: #051328;
+  --color-navy-900: #071a35;
+  --color-navy-800: #0b2a54;
+  --color-navy-700: #123a6e;
+  --color-navy-600: #1d4e8f;
+
+  --color-gold-600: #b8860b;
+  --color-gold-500: #d4a017;
+  --color-gold-400: #e6b93a;
+  --color-gold-100: #fbf1d6;
+
+  --color-charcoal-950: #232322;
+  --color-charcoal-900: #2c2c2a;
+  --color-charcoal-800: #3a3a37;
+  --color-charcoal-700: #4a4a46;
+
+  --color-cream: #f6f2e8;
+
+  --color-surface: #ffffff;
+  --color-surface-alt: #f5f6f8;
+  --color-border: #e2e5ea;
+
+  --color-ink: #1a1d23;
+  --color-ink-muted: #5b6270;
+}
+
+body {
+  margin: 0;
+  background: var(--color-surface-alt);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}

@@ -1,0 +1,84 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { ProtectedRoute } from './components/auth/ProtectedRoute'
+import { DashboardLayout } from './components/layout/DashboardLayout'
+import { AuthProvider } from './context/AuthContext'
+import { Dashboard } from './pages/Dashboard'
+import { Login } from './pages/Login'
+import { AdminRoleAssignments } from './pages/admin/RoleAssignments'
+import { AdminRoles } from './pages/admin/Roles'
+import { AdminUsers } from './pages/admin/Users'
+import { BankDetail } from './pages/banks/BankDetail'
+import { BanksList } from './pages/banks/BanksList'
+import { CountriesList } from './pages/custodians/CountriesList'
+import { CustodiansList } from './pages/custodians/CustodiansList'
+import { InstitutionsList } from './pages/custodians/InstitutionsList'
+import { GoldHoldingsList } from './pages/goldHoldings/GoldHoldingsList'
+import { ClientRegistrationDetail } from './pages/processes/ClientRegistrationDetail'
+import { ClientRegistrationList } from './pages/processes/ClientRegistrationList'
+import { ClientRegistrationNew } from './pages/processes/ClientRegistrationNew'
+import { AgreementDetail } from './pages/processes/agreements/AgreementDetail'
+import { AgreementNew } from './pages/processes/agreements/AgreementNew'
+import { AgreementsList } from './pages/processes/agreements/AgreementsList'
+import { PermitNew } from './pages/processes/permits/PermitNew'
+import { PermitsList } from './pages/processes/permits/PermitsList'
+import { RefineryBatchDetail } from './pages/processes/refineryBatches/RefineryBatchDetail'
+import { RefineryBatchNew } from './pages/processes/refineryBatches/RefineryBatchNew'
+import { RefineryBatchesList } from './pages/processes/refineryBatches/RefineryBatchesList'
+import { RefineriesList } from './pages/refineries/RefineriesList'
+import { RegionDetail } from './pages/regions/RegionDetail'
+import { RegionsList } from './pages/regions/RegionsList'
+import { SellerDetail } from './pages/sellers/SellerDetail'
+import { SellerEdit } from './pages/sellers/SellerEdit'
+import { SellerNew } from './pages/sellers/SellerNew'
+import { SellersList } from './pages/sellers/SellersList'
+
+function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route
+            element={
+              <ProtectedRoute>
+                <DashboardLayout />
+              </ProtectedRoute>
+            }
+          >
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/admin/users" element={<AdminUsers />} />
+            <Route path="/admin/roles" element={<AdminRoles />} />
+            <Route path="/admin/role-assignments" element={<AdminRoleAssignments />} />
+            <Route path="/sellers" element={<SellersList />} />
+            <Route path="/sellers/new" element={<SellerNew />} />
+            <Route path="/sellers/:id" element={<SellerDetail />} />
+            <Route path="/sellers/:id/edit" element={<SellerEdit />} />
+            <Route path="/banks" element={<BanksList />} />
+            <Route path="/banks/:id" element={<BankDetail />} />
+            <Route path="/regions" element={<RegionsList />} />
+            <Route path="/regions/:id" element={<RegionDetail />} />
+            <Route path="/refineries" element={<RefineriesList />} />
+            <Route path="/custodians" element={<CustodiansList />} />
+            <Route path="/custodians/countries" element={<CountriesList />} />
+            <Route path="/custodians/institutions" element={<InstitutionsList />} />
+            <Route path="/gold-holdings" element={<GoldHoldingsList />} />
+            <Route path="/processes/client-registration" element={<ClientRegistrationList />} />
+            <Route path="/processes/client-registration/new" element={<ClientRegistrationNew />} />
+            <Route path="/processes/client-registration/:id" element={<ClientRegistrationDetail />} />
+            <Route path="/processes/permits" element={<PermitsList />} />
+            <Route path="/processes/permits/new" element={<PermitNew />} />
+            <Route path="/processes/refinery-batches" element={<RefineryBatchesList />} />
+            <Route path="/processes/refinery-batches/new" element={<RefineryBatchNew />} />
+            <Route path="/processes/refinery-batches/:id" element={<RefineryBatchDetail />} />
+            <Route path="/processes/agreements" element={<AgreementsList />} />
+            <Route path="/processes/agreements/new" element={<AgreementNew />} />
+            <Route path="/processes/agreements/:id" element={<AgreementDetail />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </AuthProvider>
+    </BrowserRouter>
+  )
+}
+
+export default App
