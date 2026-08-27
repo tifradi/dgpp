@@ -7,8 +7,10 @@ import { PageHeader } from '../../../components/ui/PageHeader'
 import { useAuth } from '../../../context/AuthContext'
 import {
   approveAgreementStep,
+  downloadAgreementAttachment,
   getGoldPurchaseAgreement,
   payAgreement,
+  uploadAgreementAttachment,
   type AgreementApproval,
   type ApprovalStep,
   type GoldPurchaseAgreement,
@@ -223,6 +225,107 @@ function PaySellerForm({
   )
 }
 
+function AttachmentPanel({
+  agreement,
+  onUploaded,
+}: {
+  agreement: GoldPurchaseAgreement
+  onUploaded: (updated: GoldPurchaseAgreement) => void
+}) {
+  const [file, setFile] = useState<File | null>(null)
+  const [replacing, setReplacing] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [downloading, setDownloading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function handleUpload(e: FormEvent) {
+    e.preventDefault()
+    if (!file) return
+    setUploading(true)
+    setError(null)
+    try {
+      const updated = await uploadAgreementAttachment(agreement.id, file)
+      onUploaded(updated)
+      setFile(null)
+      setReplacing(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to upload attachment')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  async function handleDownload() {
+    if (!agreement.attachmentFileName) return
+    setDownloading(true)
+    setError(null)
+    try {
+      await downloadAgreementAttachment(agreement.id, agreement.attachmentFileName)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to download attachment')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  const showForm = !agreement.attachmentFileName || replacing
+
+  return (
+    <div className="mb-8 rounded-md border border-border bg-surface p-6 shadow-sm">
+      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-ink-muted">Attachment</h2>
+
+      {agreement.attachmentFileName && !replacing && (
+        <div className="flex items-center justify-between">
+          <p className="text-sm text-navy-900">
+            Signed copy on file: <span className="font-medium">{agreement.attachmentFileName}</span>
+          </p>
+          <div className="flex gap-3">
+            <Button variant="ghost" onClick={handleDownload} disabled={downloading}>
+              {downloading ? 'Downloading…' : 'Download'}
+            </Button>
+            <button
+              type="button"
+              onClick={() => setReplacing(true)}
+              className="text-sm font-semibold text-navy-700 hover:text-gold-600"
+            >
+              Replace
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showForm && (
+        <form onSubmit={handleUpload} className="flex items-end gap-3">
+          <div className="flex-1">
+            <label className="text-sm font-medium text-ink">
+              {agreement.attachmentFileName ? 'Upload a replacement' : 'Upload a scanned/signed copy'}
+            </label>
+            <input
+              type="file"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className="mt-1 w-full text-sm"
+            />
+          </div>
+          <Button type="submit" disabled={!file || uploading}>
+            {uploading ? 'Uploading…' : 'Upload'}
+          </Button>
+          {replacing && (
+            <button
+              type="button"
+              onClick={() => setReplacing(false)}
+              className="text-sm font-semibold text-ink-muted"
+            >
+              Cancel
+            </button>
+          )}
+        </form>
+      )}
+
+      {error && <p className="mt-3 text-sm font-medium text-red-600">{error}</p>}
+    </div>
+  )
+}
+
 export function AgreementDetail() {
   const { id } = useParams<{ id: string }>()
   const [agreement, setAgreement] = useState<GoldPurchaseAgreement | null>(null)
@@ -266,6 +369,8 @@ export function AgreementDetail() {
 
         {error && <p className="mt-4 text-sm font-medium text-red-600">{error}</p>}
       </div>
+
+      <AttachmentPanel agreement={agreement} onUploaded={setAgreement} />
 
       <ApprovalChain agreement={agreement} onApproved={setAgreement} />
 

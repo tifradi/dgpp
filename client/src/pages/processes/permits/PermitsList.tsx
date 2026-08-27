@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Button } from '../../../components/ui/Button'
 import { PageHeader } from '../../../components/ui/PageHeader'
 import { getTransportationPermits, type TransportationPermit } from '../../../lib/api'
+import { PermitDrawer } from './PermitDrawer'
 
 const STATUS_LABELS: Record<TransportationPermit['status'], string> = {
   in_transit: 'In Transit',
@@ -12,12 +13,15 @@ const STATUS_LABELS: Record<TransportationPermit['status'], string> = {
 export function PermitsList() {
   const [permits, setPermits] = useState<TransportationPermit[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [openPermitId, setOpenPermitId] = useState<string | null>(null)
 
-  useEffect(() => {
+  function load() {
     getTransportationPermits()
       .then(setPermits)
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load permits'))
-  }, [])
+  }
+
+  useEffect(load, [])
 
   return (
     <>
@@ -47,7 +51,11 @@ export function PermitsList() {
           </thead>
           <tbody>
             {permits.map((p, i) => (
-              <tr key={p.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
+              <tr
+                key={p.id}
+                onClick={() => setOpenPermitId(p.id)}
+                className={`cursor-pointer hover:bg-gold-100 ${i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}`}
+              >
                 <td className="px-4 py-3 font-semibold text-navy-900">{p.permitNo}</td>
                 <td className="px-4 py-3 text-ink-muted">{p.sellerName}</td>
                 <td className="px-4 py-3 text-ink-muted">{p.holderName}</td>
@@ -79,6 +87,12 @@ export function PermitsList() {
           </tbody>
         </table>
       </div>
+
+      <PermitDrawer
+        permitId={openPermitId}
+        onClose={() => setOpenPermitId(null)}
+        onSaved={load}
+      />
     </>
   )
 }

@@ -163,6 +163,33 @@ function AgreementIcon() {
   )
 }
 
+function InvoiceIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z" strokeLinejoin="round" />
+      <path d="M8.5 8h7M8.5 11.5h7M8.5 15h4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function CreditorsIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d="M4 5.5h16v13H4z" strokeLinejoin="round" />
+      <path d="M4 10h16M9 10v8.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function ConsignmentIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <rect x="4" y="7.5" width="16" height="12" rx="1.2" strokeLinejoin="round" />
+      <path d="M8 7.5V6a4 4 0 0 1 8 0v1.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 interface NavItem {
   to: string
   label: string
@@ -184,6 +211,7 @@ const PROCESS_ITEMS = {
   refineryReceiving: { to: '/processes/refinery-batches', label: 'Refinery Receiving', icon: ReceivingIcon },
   purchaseAgreements: { to: '/processes/agreements', label: 'Purchase Agreements', icon: AgreementIcon },
   clientRegistration: { to: '/processes/client-registration', label: 'Client Registration', icon: ClipboardIcon },
+  lsmConsignments: { to: '/processes/lsm-consignments', label: 'LSM Consignments', icon: ConsignmentIcon },
 }
 
 const FULL_SECTIONS: NavSection[] = [
@@ -218,6 +246,14 @@ const FULL_SECTIONS: NavSection[] = [
       PROCESS_ITEMS.refineryReceiving,
       PROCESS_ITEMS.purchaseAgreements,
       PROCESS_ITEMS.clientRegistration,
+      PROCESS_ITEMS.lsmConsignments,
+    ],
+  },
+  {
+    title: 'Payments',
+    items: [
+      { to: '/invoices', label: 'Invoices', icon: InvoiceIcon },
+      { to: '/creditors', label: 'Creditors', icon: CreditorsIcon },
     ],
   },
 ]
@@ -234,6 +270,8 @@ const MARKET_SECTIONS: NavSection[] = [{ title: 'Processes', items: [PROCESS_ITE
 
 const REFINERY_SECTIONS: NavSection[] = [{ title: 'Processes', items: [PROCESS_ITEMS.refineryReceiving] }]
 
+const LSM_SECTIONS: NavSection[] = [{ title: 'Processes', items: [PROCESS_ITEMS.lsmConsignments] }]
+
 export function Sidebar() {
   const { user } = useAuth()
   const tier = getNavTier(user?.roles ?? [])
@@ -244,7 +282,9 @@ export function Sidebar() {
         ? MARKET_SECTIONS
         : tier === 'refinery'
           ? REFINERY_SECTIONS
-          : FULL_SECTIONS
+          : tier === 'lsm'
+            ? LSM_SECTIONS
+            : FULL_SECTIONS
 
   return (
     <aside className="flex h-screen w-64 shrink-0 flex-col bg-charcoal-900 text-white">

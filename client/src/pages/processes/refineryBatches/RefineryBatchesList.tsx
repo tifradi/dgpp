@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Button } from '../../../components/ui/Button'
 import { PageHeader } from '../../../components/ui/PageHeader'
 import { getRefineryBatches, type RefineryBatch } from '../../../lib/api'
+import { RefineryBatchDrawer } from './RefineryBatchDrawer'
 
 const STATUS_STYLES: Record<RefineryBatch['status'], string> = {
   received: 'bg-slate-200 text-slate-800',
@@ -13,6 +14,7 @@ const STATUS_STYLES: Record<RefineryBatch['status'], string> = {
 export function RefineryBatchesList() {
   const [batches, setBatches] = useState<RefineryBatch[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [openBatchId, setOpenBatchId] = useState<string | null>(null)
 
   useEffect(() => {
     getRefineryBatches()
@@ -49,7 +51,11 @@ export function RefineryBatchesList() {
           </thead>
           <tbody>
             {batches.map((b, i) => (
-              <tr key={b.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
+              <tr
+                key={b.id}
+                onClick={() => setOpenBatchId(b.id)}
+                className={`cursor-pointer hover:bg-gold-100 ${i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}`}
+              >
                 <td className="px-4 py-3 font-semibold text-navy-900">{b.batchRef}</td>
                 <td className="px-4 py-3 text-ink-muted">{b.sellerName}</td>
                 <td className="px-4 py-3 text-ink-muted">{b.refineryName}</td>
@@ -61,7 +67,11 @@ export function RefineryBatchesList() {
                   </span>
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <Link to={`/processes/refinery-batches/${b.id}`} className="font-semibold text-navy-700 hover:text-gold-600">
+                  <Link
+                    to={`/processes/refinery-batches/${b.id}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="font-semibold text-navy-700 hover:text-gold-600"
+                  >
                     View &rarr;
                   </Link>
                 </td>
@@ -77,6 +87,8 @@ export function RefineryBatchesList() {
           </tbody>
         </table>
       </div>
+
+      <RefineryBatchDrawer batchId={openBatchId} onClose={() => setOpenBatchId(null)} />
     </>
   )
 }

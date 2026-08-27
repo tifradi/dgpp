@@ -13,6 +13,7 @@ export interface AuthUser {
   roles: string[]
   refineryId: string | null
   mineralMarketId: string | null
+  lsmSellerId: string | null
 }
 
 export function signToken(user: AuthUser): string {
@@ -65,5 +66,6 @@ export async function authenticateCredentials(
     roles,
     refineryId: user.refinery_id ?? null,
     mineralMarketId: user.mineral_market_id ?? null,
+    lsmSellerId: user.lsm_seller_id ?? null,
   }
 }

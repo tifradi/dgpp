@@ -48,6 +48,7 @@ export function SellerForm({ initialSeller, onSubmit, submitLabel, submittingLab
   const [districtId, setDistrictId] = useState(initialSeller?.districtId ?? '')
   const [phone, setPhone] = useState(initialSeller?.phone ?? '')
   const [email, setEmail] = useState(initialSeller?.email ?? '')
+  const [sellerType, setSellerType] = useState<'ASM' | 'LSM'>(initialSeller?.sellerType ?? 'ASM')
   const [accounts, setAccounts] = useState<AccountFormState[]>(() => accountsFromSeller(initialSeller))
   const [banks, setBanks] = useState<Bank[]>([])
   const [regions, setRegions] = useState<Region[]>([])
@@ -120,6 +121,7 @@ export function SellerForm({ initialSeller, onSubmit, submitLabel, submittingLab
         districtId,
         phone,
         email,
+        sellerType,
         bankAccounts: filled.map((a) => ({
           bankBranchId: a.bankBranchId,
           accountNo: a.accountNo,
@@ -172,6 +174,20 @@ export function SellerForm({ initialSeller, onSubmit, submitLabel, submittingLab
             required
             className={inputClass}
           />
+        </div>
+        <div>
+          <label htmlFor="sellerType" className={labelClass}>
+            Seller type
+          </label>
+          <select
+            id="sellerType"
+            value={sellerType}
+            onChange={(e) => setSellerType(e.target.value as 'ASM' | 'LSM')}
+            className={inputClass}
+          >
+            <option value="ASM">ASM - Artisanal &amp; Small-scale Mining</option>
+            <option value="LSM">LSM - Large-scale Mining</option>
+          </select>
         </div>
         <div>
           <label htmlFor="regionId" className={labelClass}>

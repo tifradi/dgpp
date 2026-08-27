@@ -1,16 +1,18 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { PageHeader } from '../../../components/ui/PageHeader'
 import { Button } from '../../../components/ui/Button'
 import { useAuth } from '../../../context/AuthContext'
 import {
   createRefineryResult,
+  generateStandardInvoice,
   getMineralPrices,
   getMineralTypes,
   getRefineryBatch,
   type MineralType,
   type RefineryBatchDetail as BatchDetail,
 } from '../../../lib/api'
+import { RefineryResultsTable } from './RefineryResultsTable'
 
 const inputClass =
   'mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 text-sm outline-none focus:border-navy-700'
@@ -298,8 +300,25 @@ function ResultForm({
 export function RefineryBatchDetail() {
   const { id } = useParams<{ id: string }>()
   const { user } = useAuth()
+  const navigate = useNavigate()
   const [batch, setBatch] = useState<BatchDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [generatingFor, setGeneratingFor] = useState<string | null>(null)
+  const [generatedInvoiceNo, setGeneratedInvoiceNo] = useState<string | null>(null)
+
+  async function handleGenerateStandardInvoice(agreementId: string) {
+    setGeneratingFor(agreementId)
+    setError(null)
+    try {
+      const invoice = await generateStandardInvoice(agreementId)
+      setGeneratedInvoiceNo(invoice.invoiceNo)
+      load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate standard invoice')
+    } finally {
+      setGeneratingFor(null)
+    }
+  }
 
   function load() {
     if (!id) return
@@ -368,37 +387,58 @@ export function RefineryBatchDetail() {
 
       <div className="mb-6 rounded-md border border-border bg-surface p-6 shadow-sm">
         <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-ink-muted">Refinery results</h2>
-        {batch.results.length === 0 && <p className="text-sm text-ink-muted">No results recorded yet.</p>}
-        <div className="flex flex-col gap-3">
-          {batch.results.map((r) => (
-            <div key={r.id} className="rounded-md border border-border bg-surface-alt p-4 text-sm">
-              <div className="flex items-center justify-between">
-                <p className="font-semibold text-navy-900">
-                  {r.fineWeightGrams.toLocaleString()} g fine total
-                  {r.totalValueTzs !== null && ` · TZS ${formatTzs(r.totalValueTzs)}`}
-                </p>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                    r.decision === 'agreed' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'
-                  }`}
+        <RefineryResultsTable results={batch.results} />
+
+        {generatedInvoiceNo && (
+          <div className="mt-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            Standard invoice <strong>{generatedInvoiceNo}</strong> was raised, applied against the seller's
+            prepayment.
+          </div>
+        )}
+
+        {batch.results.some((r) => r.decision === 'agreed' && !r.hasAgreement) && (
+          <div className="mt-4 flex flex-col gap-2">
+            {batch.results
+              .filter((r) => r.decision === 'agreed' && !r.hasAgreement)
+              .map((r) => (
+                <div
+                  key={r.id}
+                  className="flex items-center justify-between rounded-md border border-dashed border-gold-500 bg-gold-100 px-4 py-3"
                 >
-                  {r.decision === 'agreed' ? 'Agreed' : 'Disputed'}
-                </span>
-              </div>
-              <p className="mt-1 text-ink-muted">Result date {r.resultDate}</p>
-              <div className="mt-2 flex flex-col gap-1">
-                {r.items.map((item) => (
-                  <p key={item.id} className="text-xs text-ink-muted">
-                    {item.mineralTypeName}: {item.meltedWeightGrams.toLocaleString()} g after melting &middot;{' '}
-                    {item.purityPercent}% purity &middot; {item.fineWeightGrams.toLocaleString()} g fine
-                    {item.totalValueTzs !== null && ` · TZS ${formatTzs(item.totalValueTzs)}`}
+                  <p className="text-sm text-navy-900">
+                    Result from {r.resultDate} is agreed but has no Gold Purchase Agreement yet.
                   </p>
+                  <Button onClick={() => navigate('/processes/agreements/new', { state: { resultId: r.id } })}>
+                    Create Gold Purchase Agreement
+                  </Button>
+                </div>
+              ))}
+          </div>
+        )}
+
+        {batch.sellerType === 'LSM' &&
+          batch.results.some((r) => r.hasAgreement && !r.hasStandardInvoice) && (
+            <div className="mt-4 flex flex-col gap-2">
+              {batch.results
+                .filter((r) => r.hasAgreement && !r.hasStandardInvoice)
+                .map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex items-center justify-between rounded-md border border-dashed border-navy-300 bg-navy-50 px-4 py-3"
+                  >
+                    <p className="text-sm text-navy-900">
+                      Result from {r.resultDate} has an agreement but no standard invoice yet.
+                    </p>
+                    <Button
+                      disabled={generatingFor === r.agreementId}
+                      onClick={() => r.agreementId && handleGenerateStandardInvoice(r.agreementId)}
+                    >
+                      {generatingFor === r.agreementId ? 'Generating…' : 'Generate standard invoice'}
+                    </Button>
+                  </div>
                 ))}
-              </div>
-              {r.notes && <p className="mt-1 text-ink-muted">{r.notes}</p>}
             </div>
-          ))}
-        </div>
+          )}
       </div>
 
       {batch.status !== 'agreed' &&

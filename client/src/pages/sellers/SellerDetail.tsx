@@ -89,6 +89,9 @@ export function SellerDetail() {
             <Link to="/sellers" className="text-sm font-semibold text-navy-700 hover:text-gold-600">
               &larr; All sellers
             </Link>
+            <Link to={`/creditors/${seller.id}`} className="text-sm font-semibold text-navy-700 hover:text-gold-600">
+              Creditor statement →
+            </Link>
             <Link to={`/sellers/${seller.id}/edit`}>
               <Button variant="secondary">Edit</Button>
             </Link>
@@ -103,6 +106,7 @@ export function SellerDetail() {
 
       <div className="max-w-3xl rounded-md border border-border bg-surface p-6 shadow-sm">
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+          <Field label="Seller type" value={seller.sellerType} />
           <Field label="Mining/dealer license no." value={seller.miningDealerLicenseNo} />
           <Field label="TIN/VRN no." value={seller.tinVrnNo} />
           <Field

@@ -19,6 +19,7 @@ export interface AuthUser {
   roles: string[]
   refineryId: string | null
   mineralMarketId: string | null
+  lsmSellerId: string | null
 }
 
 export interface OtpChallenge {
@@ -151,6 +152,8 @@ export interface AppUser {
   refineryName: string | null
   mineralMarketId: string | null
   mineralMarketName: string | null
+  lsmSellerId: string | null
+  lsmSellerName: string | null
   status: 'active' | 'disabled'
   createdAt: string
 }
@@ -183,13 +186,29 @@ export function createUser(
   password: string,
   refineryId?: string,
   mineralMarketId?: string,
+  lsmSellerId?: string,
 ) {
-  return postJsonAuthed<AppUser>('/api/users', { name, email, phone, password, refineryId, mineralMarketId })
+  return postJsonAuthed<AppUser>('/api/users', {
+    name,
+    email,
+    phone,
+    password,
+    refineryId,
+    mineralMarketId,
+    lsmSellerId,
+  })
 }
 
 export function updateUser(
   id: string,
-  input: { name: string; email: string; phone: string; refineryId?: string; mineralMarketId?: string },
+  input: {
+    name: string
+    email: string
+    phone: string
+    refineryId?: string
+    mineralMarketId?: string
+    lsmSellerId?: string
+  },
 ) {
   return putJsonAuthed<AppUser>(`/api/users/${id}`, input)
 }
@@ -371,6 +390,7 @@ export interface Seller {
   districtName: string | null
   phone: string | null
   email: string | null
+  sellerType: 'ASM' | 'LSM'
   status: 'active' | 'inactive'
   createdAt: string
   bankAccounts: SellerBankAccount[]
@@ -392,6 +412,7 @@ export interface NewSellerInput {
   districtId: string
   phone: string
   email: string
+  sellerType: 'ASM' | 'LSM'
   bankAccounts: NewSellerBankAccountInput[]
 }
 
@@ -616,6 +637,15 @@ export function createPermit(input: NewPermitInput) {
   return postJsonAuthed<TransportationPermit>('/api/transportation-permits', input)
 }
 
+export function getTransportationPermit(id: string) {
+  return getJson<TransportationPermit>(`/api/transportation-permits/${id}`)
+}
+
+/** Only permits still in_transit can be edited. */
+export function updateTransportationPermit(id: string, input: NewPermitInput) {
+  return putJsonAuthed<TransportationPermit>(`/api/transportation-permits/${id}`, input)
+}
+
 /** Seller-to-seller movement: destination seller confirms custody directly. */
 export function receivePermit(id: string) {
   return postJsonAuthed<TransportationPermit>(`/api/transportation-permits/${id}/receive`, {})
@@ -701,6 +731,7 @@ export interface RefineryBatch {
   refineryName: string
   sellerId: string
   sellerName: string
+  sellerType: 'ASM' | 'LSM'
   goldType: string | null
   receivedWeightGrams: number
   receivedAt: string
@@ -733,6 +764,9 @@ export interface RefineryResult {
   resultDate: string
   notes: string | null
   items: RefineryResultItem[]
+  hasAgreement: boolean
+  agreementId: string | null
+  hasStandardInvoice: boolean
   createdAt: string
 }
 
@@ -863,6 +897,7 @@ export interface GoldPurchaseAgreement {
   bankOfficialName: string | null
   bankOfficialPosition: string | null
   bankOfficialDate: string | null
+  attachmentFileName: string | null
   stage: PaymentStage
   payment: AgreementPayment | null
   approvals: AgreementApproval[]
@@ -908,4 +943,147 @@ export function payAgreement(
   input: { amountTzs: string; paidDate: string; paymentReference: string; paidBy: string; notes: string },
 ) {
   return postJsonAuthed<GoldPurchaseAgreement>(`/api/gold-purchase-agreements/${id}/pay`, input)
+}
+
+/** Uploads (or replaces) the scanned/signed copy of the agreement. */
+export function uploadAgreementAttachment(id: string, file: File) {
+  const formData = new FormData()
+  formData.set('file', file)
+  return postFormAuthed<GoldPurchaseAgreement>(`/api/gold-purchase-agreements/${id}/attachment`, formData)
+}
+
+/**
+ * This app authenticates via a Bearer header, not cookies, so a plain
+ * <a href> can't carry the token - fetch the file as a blob with the auth
+ * header, then trigger a client-side save via a temporary object URL.
+ */
+export async function downloadAgreementAttachment(id: string, fileName: string): Promise<void> {
+  const res = await fetch(`/api/gold-purchase-agreements/${id}/attachment`, { headers: authHeaders() })
+  if (!res.ok) {
+    throw new Error('Failed to download attachment')
+  }
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+/** Raises the standard invoice (100% of confirmed value) for an LSM agreement. */
+export function generateStandardInvoice(agreementId: string) {
+  return postJsonAuthed<{ id: string; invoiceNo: string; amountTzs: number }>(
+    `/api/gold-purchase-agreements/${agreementId}/generate-standard-invoice`,
+    {},
+  )
+}
+
+// --- Processes: LSM consignments & prepayment ----------------------------
+
+export interface LsmConsignment {
+  id: string
+  sellerId: string
+  sellerName: string
+  permitId: string
+  permitNo: string
+  mineralTypeId: string
+  mineralTypeName: string
+  pricePerGramTzs: number
+  weightGrams: number
+  totalValueTzs: number
+  createdAt: string
+}
+
+export function getLsmConsignments() {
+  return getJson<LsmConsignment[]>('/api/lsm-consignments')
+}
+
+export function createLsmConsignment(input: {
+  permitId: string
+  mineralTypeId: string
+  pricePerGramTzs: string
+  weightGrams: string
+}) {
+  return postJsonAuthed<LsmConsignment>('/api/lsm-consignments', input)
+}
+
+// --- Invoices --------------------------------------------------------------
+
+export type InvoiceType = 'prepayment' | 'standard'
+export type InvoiceStatus = 'unpaid' | 'paid'
+
+export interface Invoice {
+  id: string
+  invoiceNo: string
+  sellerId: string
+  sellerName: string
+  invoiceType: InvoiceType
+  consignmentId: string | null
+  agreementId: string | null
+  appliedToInvoiceId: string | null
+  appliedToInvoiceNo: string | null
+  amountTzs: number
+  status: InvoiceStatus
+  paidDate: string | null
+  paymentReference: string | null
+  createdAt: string
+}
+
+export function getInvoices(filter?: { sellerId?: string; status?: InvoiceStatus; type?: InvoiceType }) {
+  const params = new URLSearchParams()
+  if (filter?.sellerId) params.set('sellerId', filter.sellerId)
+  if (filter?.status) params.set('status', filter.status)
+  if (filter?.type) params.set('type', filter.type)
+  const query = params.toString()
+  return getJson<Invoice[]>(`/api/invoices${query ? `?${query}` : ''}`)
+}
+
+export function payInvoice(id: string, input: { paidDate: string; paymentReference: string }) {
+  return postJsonAuthed<Invoice>(`/api/invoices/${id}/pay`, input)
+}
+
+// --- Creditors (ASM & LSM sellers) -----------------------------------------
+
+export interface CreditorLedgerEntry {
+  id: string
+  transactionDate: string
+  description: string
+  reference: string | null
+  amountDr: number | null
+  amountCr: number | null
+  runningBalanceTzs: number
+}
+
+export interface CreditorStatement {
+  sellerId: string
+  sellerName: string
+  balanceTzs: number
+  entries: CreditorLedgerEntry[]
+}
+
+export function getCreditorStatement(sellerId: string) {
+  return getJson<CreditorStatement>(`/api/creditors/${sellerId}/ledger`)
+}
+
+export function getCreditorBalance(sellerId: string) {
+  return getJson<{ sellerId: string; balanceTzs: number }>(`/api/creditors/${sellerId}/balance`)
+}
+
+export interface LsmSettlementRow {
+  consignmentId: string
+  sellerId: string
+  sellerName: string
+  permitNo: string
+  declaredValueTzs: number
+  confirmedValueTzs: number | null
+  varianceTzs: number | null
+  agreementId: string | null
+  agreementNo: string | null
+}
+
+export function getLsmSettlementReport() {
+  return getJson<LsmSettlementRow[]>('/api/creditors/over-under-payment')
 }

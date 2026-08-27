@@ -18,13 +18,14 @@ const BOT_GLOBAL_ROLES = [
   'Verification Officer',
 ]
 
-export type NavTier = 'global' | 'mining-commission' | 'market' | 'refinery'
+export type NavTier = 'global' | 'mining-commission' | 'market' | 'refinery' | 'lsm'
 
 export function getNavTier(roles: string[]): NavTier {
   if (roles.includes('Mining Commission Officer')) return 'mining-commission'
   if (roles.some((r) => BOT_GLOBAL_ROLES.includes(r))) return 'global'
   if (roles.includes('Market Registrar')) return 'market'
   if (roles.includes('Refinery Receiving') || roles.includes('Refinery Results')) return 'refinery'
+  if (roles.includes('LSM Officer')) return 'lsm'
   return 'global'
 }
 
@@ -34,6 +35,8 @@ export function getHomePath(tier: NavTier): string {
       return '/processes/permits'
     case 'refinery':
       return '/processes/refinery-batches'
+    case 'lsm':
+      return '/processes/lsm-consignments'
     default:
       return '/'
   }
@@ -46,6 +49,8 @@ export function getAllowedPrefixes(tier: NavTier): string[] | null {
       return ['/processes/permits']
     case 'refinery':
       return ['/processes/refinery-batches', '/mineral-prices']
+    case 'lsm':
+      return ['/processes/lsm-consignments', '/processes/permits']
     case 'mining-commission':
       return ['/', '/processes/permits', '/processes/refinery-batches', '/processes/agreements', '/mineral-prices']
     default:

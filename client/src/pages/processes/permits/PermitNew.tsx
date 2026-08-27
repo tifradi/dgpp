@@ -24,11 +24,14 @@ const labelClass = 'text-sm font-medium text-ink'
 
 export function PermitNew() {
   const { user } = useAuth()
-  const canRegister = (user?.roles ?? []).includes('Market Registrar')
-  const lockedMarketId = canRegister ? (user?.mineralMarketId ?? '') : ''
+  const isMarketRegistrar = (user?.roles ?? []).includes('Market Registrar')
+  const isLsmOfficer = (user?.roles ?? []).includes('LSM Officer')
+  const canRegister = isMarketRegistrar || isLsmOfficer
+  const lockedMarketId = isMarketRegistrar ? (user?.mineralMarketId ?? '') : ''
+  const lockedSellerId = isLsmOfficer ? (user?.lsmSellerId ?? '') : ''
 
   const [permitNo, setPermitNo] = useState('')
-  const [sellerId, setSellerId] = useState('')
+  const [sellerId, setSellerId] = useState(lockedSellerId)
   const [mineralTypeId, setMineralTypeId] = useState('')
   const [netWeightKg, setNetWeightKg] = useState('')
   const [grossWeightKg, setGrossWeightKg] = useState('')
@@ -144,8 +147,8 @@ export function PermitNew() {
 
       {!canRegister && (
         <div className="mb-6 rounded-md border border-dashed border-gold-500 bg-gold-100 px-4 py-3 text-sm text-navy-900">
-          You don't hold the <strong>Market Registrar</strong> role for a mineral market, so you can review this
-          form but can't register gold or grant a permit.
+          You don't hold the <strong>Market Registrar</strong> or <strong>LSM Officer</strong> role, so you can
+          review this form but can't register gold or grant a permit.
         </div>
       )}
 
@@ -161,7 +164,14 @@ export function PermitNew() {
             <label htmlFor="sellerId" className={labelClass}>
               Permit granted to
             </label>
-            <select id="sellerId" value={sellerId} onChange={(e) => setSellerId(e.target.value)} required className={inputClass}>
+            <select
+              id="sellerId"
+              value={sellerId}
+              onChange={(e) => setSellerId(e.target.value)}
+              disabled={isLsmOfficer}
+              required
+              className={inputClass}
+            >
               <option value="">Select a seller…</option>
               {sellers.map((s) => (
                 <option key={s.id} value={s.id}>

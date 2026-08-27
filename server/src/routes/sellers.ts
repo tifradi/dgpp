@@ -16,6 +16,7 @@ interface SellerRow {
   district_name: string | null
   phone: string | null
   email: string | null
+  seller_type: 'ASM' | 'LSM'
   status: string
   created_at: Date
   updated_at: Date
@@ -49,6 +50,7 @@ interface SellerBody {
   districtId?: unknown
   phone?: unknown
   email?: unknown
+  sellerType?: unknown
   bankAccounts?: unknown
 }
 
@@ -66,6 +68,7 @@ function sellersQuery() {
       's.district_id',
       's.phone',
       's.email',
+      's.seller_type',
       's.status',
       's.created_at',
       's.updated_at',
@@ -87,6 +90,7 @@ function toSeller(row: SellerRow, bankAccounts: BankAccountRow[]) {
     districtName: row.district_name,
     phone: row.phone,
     email: row.email,
+    sellerType: row.seller_type,
     status: row.status,
     createdAt: row.created_at,
     bankAccounts: bankAccounts.map((a) => ({
@@ -121,8 +125,11 @@ function bankAccountsQuery() {
 /** Shared validation for create/update. Returns an error message, or null if the body is valid. */
 async function validateSellerBody(
   body: SellerBody,
-): Promise<{ message: string } | { accountsInput: BankAccountInput[]; hasRegion: boolean; hasDistrict: boolean }> {
-  const { name, miningDealerLicenseNo, tinVrnNo, regionId, districtId, bankAccounts } = body
+): Promise<
+  | { message: string }
+  | { accountsInput: BankAccountInput[]; hasRegion: boolean; hasDistrict: boolean; sellerType: 'ASM' | 'LSM' }
+> {
+  const { name, miningDealerLicenseNo, tinVrnNo, regionId, districtId, sellerType, bankAccounts } = body
 
   if (typeof name !== 'string' || !name.trim()) {
     return { message: 'Seller name is required' }
@@ -132,6 +139,9 @@ async function validateSellerBody(
   }
   if (typeof tinVrnNo !== 'string' || !tinVrnNo.trim()) {
     return { message: 'TIN/VRN number is required' }
+  }
+  if (sellerType !== undefined && sellerType !== 'ASM' && sellerType !== 'LSM') {
+    return { message: 'Seller type must be "ASM" or "LSM"' }
   }
 
   const hasRegion = typeof regionId === 'string' && regionId.trim().length > 0
@@ -171,7 +181,7 @@ async function validateSellerBody(
     }
   }
 
-  return { accountsInput, hasRegion, hasDistrict }
+  return { accountsInput, hasRegion, hasDistrict, sellerType: sellerType === 'LSM' ? 'LSM' : 'ASM' }
 }
 
 function isValidationError(
@@ -208,7 +218,7 @@ router.post('/', async (req, res) => {
     res.status(400).json(result)
     return
   }
-  const { accountsInput, hasRegion, hasDistrict } = result
+  const { accountsInput, hasRegion, hasDistrict, sellerType } = result
 
   const existing = await db<SellerRow>('sellers')
     .whereRaw('LOWER(mining_dealer_license_no) = ?', [
@@ -234,6 +244,7 @@ router.post('/', async (req, res) => {
       district_id: hasDistrict ? body.districtId : null,
       phone: typeof body.phone === 'string' ? body.phone.trim() : null,
       email: typeof body.email === 'string' ? body.email.trim() : null,
+      seller_type: sellerType,
       status: 'active',
       created_at: now,
       updated_at: now,
@@ -273,7 +284,7 @@ router.put('/:id', async (req, res) => {
     res.status(400).json(result)
     return
   }
-  const { accountsInput, hasRegion, hasDistrict } = result
+  const { accountsInput, hasRegion, hasDistrict, sellerType } = result
 
   const duplicate = await db<SellerRow>('sellers')
     .whereRaw('LOWER(mining_dealer_license_no) = ?', [
@@ -300,6 +311,7 @@ router.put('/:id', async (req, res) => {
         district_id: hasDistrict ? body.districtId : null,
         phone: typeof body.phone === 'string' ? body.phone.trim() : null,
         email: typeof body.email === 'string' ? body.email.trim() : null,
+        seller_type: sellerType,
         updated_at: now,
       })
 

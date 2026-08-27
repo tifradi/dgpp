@@ -33,6 +33,7 @@ export function SellersList() {
           <thead className="bg-navy-900 text-white">
             <tr>
               <th className="px-4 py-3 font-medium">Name</th>
+              <th className="px-4 py-3 font-medium">Type</th>
               <th className="px-4 py-3 font-medium">License No.</th>
               <th className="px-4 py-3 font-medium">TIN/VRN</th>
               <th className="px-4 py-3 font-medium">Region</th>
@@ -45,6 +46,15 @@ export function SellersList() {
             {sellers.map((s, i) => (
               <tr key={s.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{s.name}</td>
+                <td className="px-4 py-3">
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                      s.sellerType === 'LSM' ? 'bg-navy-100 text-navy-800' : 'bg-gold-100 text-gold-700'
+                    }`}
+                  >
+                    {s.sellerType}
+                  </span>
+                </td>
                 <td className="px-4 py-3 text-ink-muted">{s.miningDealerLicenseNo}</td>
                 <td className="px-4 py-3 text-ink-muted">{s.tinVrnNo}</td>
                 <td className="px-4 py-3 text-ink-muted">
@@ -69,7 +79,7 @@ export function SellersList() {
             ))}
             {sellers.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-ink-muted">
+                <td colSpan={8} className="px-4 py-6 text-center text-ink-muted">
                   No sellers registered yet.
                 </td>
               </tr>

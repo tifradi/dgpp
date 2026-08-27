@@ -14,6 +14,8 @@ interface UserRow {
   refinery_name: string | null
   mineral_market_id: string | null
   mineral_market_name: string | null
+  lsm_seller_id: string | null
+  lsm_seller_name: string | null
   status: string
   created_at: Date
 }
@@ -22,7 +24,8 @@ function usersQuery() {
   return db<UserRow>('users as u')
     .leftJoin('refineries as r', 'u.refinery_id', 'r.id')
     .leftJoin('mineral_markets as mm', 'u.mineral_market_id', 'mm.id')
-    .select('u.*', 'r.name as refinery_name', 'mm.name as mineral_market_name')
+    .leftJoin('sellers as ls', 'u.lsm_seller_id', 'ls.id')
+    .select('u.*', 'r.name as refinery_name', 'mm.name as mineral_market_name', 'ls.name as lsm_seller_name')
 }
 
 function toUser(row: UserRow) {
@@ -35,6 +38,8 @@ function toUser(row: UserRow) {
     refineryName: row.refinery_name,
     mineralMarketId: row.mineral_market_id,
     mineralMarketName: row.mineral_market_name,
+    lsmSellerId: row.lsm_seller_id,
+    lsmSellerName: row.lsm_seller_name,
     status: row.status,
     createdAt: row.created_at,
   }
@@ -46,7 +51,7 @@ router.get('/', async (_req, res) => {
 })
 
 router.post('/', async (req, res) => {
-  const { name, email, phone, password, refineryId, mineralMarketId } = req.body ?? {}
+  const { name, email, phone, password, refineryId, mineralMarketId, lsmSellerId } = req.body ?? {}
   if (typeof name !== 'string' || !name.trim() || typeof email !== 'string' || !email.trim()) {
     res.status(400).json({ message: 'Name and email are required' })
     return
@@ -78,6 +83,14 @@ router.post('/', async (req, res) => {
       return
     }
   }
+  const hasLsmSeller = typeof lsmSellerId === 'string' && lsmSellerId.trim().length > 0
+  if (hasLsmSeller) {
+    const lsmSeller = await db('sellers').where({ id: lsmSellerId, seller_type: 'LSM' }).first()
+    if (!lsmSeller) {
+      res.status(400).json({ message: 'Selected LSM seller does not exist' })
+      return
+    }
+  }
 
   const passwordHash = await hashPassword(password)
   const id = nextId()
@@ -88,6 +101,7 @@ router.post('/', async (req, res) => {
     phone: typeof phone === 'string' && phone.trim() ? phone.trim() : null,
     refinery_id: hasRefinery ? refineryId : null,
     mineral_market_id: hasMarket ? mineralMarketId : null,
+    lsm_seller_id: hasLsmSeller ? lsmSellerId : null,
     password_hash: passwordHash,
     status: 'active',
     created_at: new Date(),
@@ -104,7 +118,7 @@ router.put('/:id', async (req, res) => {
     return
   }
 
-  const { name, email, phone, refineryId, mineralMarketId } = req.body ?? {}
+  const { name, email, phone, refineryId, mineralMarketId, lsmSellerId } = req.body ?? {}
   if (typeof name !== 'string' || !name.trim() || typeof email !== 'string' || !email.trim()) {
     res.status(400).json({ message: 'Name and email are required' })
     return
@@ -135,6 +149,14 @@ router.put('/:id', async (req, res) => {
       return
     }
   }
+  const hasLsmSeller = typeof lsmSellerId === 'string' && lsmSellerId.trim().length > 0
+  if (hasLsmSeller) {
+    const lsmSeller = await db('sellers').where({ id: lsmSellerId, seller_type: 'LSM' }).first()
+    if (!lsmSeller) {
+      res.status(400).json({ message: 'Selected LSM seller does not exist' })
+      return
+    }
+  }
 
   await db('users')
     .where({ id: req.params.id })
@@ -144,6 +166,7 @@ router.put('/:id', async (req, res) => {
       phone: typeof phone === 'string' && phone.trim() ? phone.trim() : null,
       refinery_id: hasRefinery ? refineryId : null,
       mineral_market_id: hasMarket ? mineralMarketId : null,
+      lsm_seller_id: hasLsmSeller ? lsmSellerId : null,
     })
 
   const row = await usersQuery().where('u.id', req.params.id).first()

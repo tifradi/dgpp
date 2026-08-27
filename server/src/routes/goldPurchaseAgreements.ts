@@ -1,8 +1,16 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { Router } from 'express'
+import multer from 'multer'
 import { nextId } from '../lib/db.js'
+import { postLedgerEntry } from '../lib/ledger.js'
 import { db } from '../lib/knex.js'
 
 const router = Router()
+
+const uploadsDir = path.join(process.cwd(), 'uploads')
+fs.mkdirSync(uploadsDir, { recursive: true })
+const upload = multer({ dest: uploadsDir, limits: { fileSize: 10 * 1024 * 1024 } })
 
 const APPROVAL_STEPS = ['gfo', 'verifier1', 'final'] as const
 type ApprovalStep = (typeof APPROVAL_STEPS)[number]
@@ -77,6 +85,8 @@ interface AgreementRow {
   bank_official_name: string | null
   bank_official_position: string | null
   bank_official_date: string | null
+  attachment_file_name: string | null
+  attachment_stored_name: string | null
   stage: string
   created_at: Date
   updated_at: Date
@@ -152,6 +162,7 @@ function toAgreement(row: AgreementRow) {
     bankOfficialName: row.bank_official_name,
     bankOfficialPosition: row.bank_official_position,
     bankOfficialDate: row.bank_official_date,
+    attachmentFileName: row.attachment_file_name,
     stage: row.stage,
     payment: row.payment_id
       ? {
@@ -265,6 +276,8 @@ router.post('/', async (req, res) => {
 
   const batch = await db('refinery_batches').where({ id: result.batch_id }).first()
   const sellerId = batch.seller_id
+  const seller = await db('sellers').where({ id: sellerId }).first()
+  const isLsmSeller = seller?.seller_type === 'LSM'
 
   const bankAccount = await db('seller_bank_accounts').where({ id: sellerBankAccountId }).first()
   if (!bankAccount || bankAccount.seller_id !== sellerId) {
@@ -316,6 +329,20 @@ router.post('/', async (req, res) => {
       { id: nextId(), agreement_id: agreement.id, step: 'verifier1', required_role: 'Verifier1' },
       { id: nextId(), agreement_id: agreement.id, step: 'final', required_role: finalRole },
     ])
+    // Every agreement is a creditor obligation from the moment it's
+    // raised. LSM sellers are the exception: their credit is posted when
+    // the standard invoice is generated (alongside the prepayment being
+    // applied against it), not here - otherwise the full value would be
+    // credited twice.
+    if (!isLsmSeller) {
+      await postLedgerEntry(trx, {
+        sellerId,
+        transactionDate: now.toISOString().slice(0, 10),
+        description: `Gold Purchase Agreement ${agreement.agreement_no} raised`,
+        reference: agreement.agreement_no,
+        amountCr: Number(result.total_value_tzs),
+      })
+    }
   })
 
   const row = await agreementsQuery().where('a.id', agreement.id).first()
@@ -443,11 +470,137 @@ router.post('/:id/pay', async (req, res) => {
     await trx('gold_purchase_agreements')
       .where({ id: req.params.id })
       .update({ stage: 'payment_completed', updated_at: new Date() })
+    await postLedgerEntry(trx, {
+      sellerId: agreement.seller_id,
+      transactionDate: paidDate,
+      description: `Payment made for agreement ${agreement.agreement_no}`,
+      reference: agreement.agreement_no,
+      amountDr: amount,
+    })
   })
 
   const row = await agreementsQuery().where('a.id', req.params.id).first()
   const approvalsByAgreement = await getApprovalsByAgreement([req.params.id])
   res.json({ ...toAgreement(row as AgreementRow), approvals: approvalsByAgreement.get(req.params.id) ?? [] })
+})
+
+/**
+ * LSM only: raises the standard invoice (100% of the confirmed value) for
+ * an agreement, linked via applied_to_invoice_id to the prepayment
+ * invoice from the same consignment/permit - and posts both the standard
+ * invoice's own CREDIT and the prepayment-applied DEBIT in one
+ * transaction, landing the running balance on the correct top-up owed (or
+ * refund due, if the confirmed value came in under the declared one).
+ */
+router.post('/:id/generate-standard-invoice', async (req, res) => {
+  const agreement = await db('gold_purchase_agreements').where({ id: req.params.id }).first()
+  if (!agreement) {
+    res.status(404).json({ message: 'Gold purchase agreement not found' })
+    return
+  }
+
+  const seller = await db('sellers').where({ id: agreement.seller_id }).first()
+  if (!seller || seller.seller_type !== 'LSM') {
+    res.status(400).json({ message: 'Standard invoices only apply to LSM sellers' })
+    return
+  }
+
+  const existingStandard = await db('invoices')
+    .where({ agreement_id: agreement.id, invoice_type: 'standard' })
+    .first()
+  if (existingStandard) {
+    res.status(409).json({ message: 'A standard invoice has already been generated for this agreement' })
+    return
+  }
+
+  const result = await db('refinery_results').where({ id: agreement.result_id }).first()
+  const batchPermits = await db('refinery_batch_permits')
+    .where({ batch_id: result.batch_id })
+    .select('permit_id')
+  const consignment = await db('lsm_consignments')
+    .whereIn('permit_id', batchPermits.map((p) => p.permit_id))
+    .where({ seller_id: agreement.seller_id })
+    .first()
+  if (!consignment) {
+    res.status(400).json({ message: 'No LSM consignment was found for this agreement' })
+    return
+  }
+  const prepaymentInvoice = await db('invoices')
+    .where({ consignment_id: consignment.id, invoice_type: 'prepayment' })
+    .first()
+  if (!prepaymentInvoice) {
+    res.status(400).json({ message: 'No prepayment invoice was found for this consignment' })
+    return
+  }
+
+  const totalValue = Number(result.total_value_tzs)
+  const now = new Date()
+  const today = now.toISOString().slice(0, 10)
+  const invoiceId = nextId()
+  const invoiceNo = `STD-${agreement.agreement_no}`
+
+  await db.transaction(async (trx) => {
+    await trx('invoices').insert({
+      id: invoiceId,
+      invoice_no: invoiceNo,
+      seller_id: agreement.seller_id,
+      invoice_type: 'standard',
+      agreement_id: agreement.id,
+      applied_to_invoice_id: prepaymentInvoice.id,
+      amount_tzs: totalValue,
+      status: 'unpaid',
+      created_at: now,
+    })
+    await postLedgerEntry(trx, {
+      sellerId: agreement.seller_id,
+      transactionDate: today,
+      description: `Standard invoice ${invoiceNo} raised (confirmed value)`,
+      reference: invoiceNo,
+      amountCr: totalValue,
+      invoiceId,
+    })
+    await postLedgerEntry(trx, {
+      sellerId: agreement.seller_id,
+      transactionDate: today,
+      description: `Prepayment ${prepaymentInvoice.invoice_no} applied against standard invoice ${invoiceNo}`,
+      reference: prepaymentInvoice.invoice_no,
+      amountDr: Number(prepaymentInvoice.amount_tzs),
+      invoiceId: prepaymentInvoice.id,
+    })
+  })
+
+  res.status(201).json({ id: invoiceId, invoiceNo, amountTzs: totalValue })
+})
+
+/** Uploads (or replaces) the scanned/signed copy of the agreement. */
+router.post('/:id/attachment', upload.single('file'), async (req, res) => {
+  const agreement = await db('gold_purchase_agreements').where({ id: req.params.id }).first()
+  if (!agreement) {
+    res.status(404).json({ message: 'Gold purchase agreement not found' })
+    return
+  }
+  if (!req.file) {
+    res.status(400).json({ message: 'A file is required' })
+    return
+  }
+
+  await db('gold_purchase_agreements').where({ id: req.params.id }).update({
+    attachment_file_name: req.file.originalname,
+    attachment_stored_name: req.file.filename,
+  })
+
+  const row = await agreementsQuery().where('a.id', req.params.id).first()
+  const approvalsByAgreement = await getApprovalsByAgreement([req.params.id])
+  res.json({ ...toAgreement(row as AgreementRow), approvals: approvalsByAgreement.get(req.params.id) ?? [] })
+})
+
+router.get('/:id/attachment', async (req, res) => {
+  const agreement = await db('gold_purchase_agreements').where({ id: req.params.id }).first()
+  if (!agreement || !agreement.attachment_stored_name) {
+    res.status(404).json({ message: 'No attachment on file for this agreement' })
+    return
+  }
+  res.download(path.join(uploadsDir, agreement.attachment_stored_name), agreement.attachment_file_name)
 })
 
 export default router

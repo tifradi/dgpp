@@ -3,12 +3,15 @@ import express from 'express'
 import authRouter from './routes/auth.js'
 import banksRouter from './routes/banks.js'
 import countriesRouter from './routes/countries.js'
+import creditorsRouter from './routes/creditors.js'
 import custodianInstitutionsRouter from './routes/custodianInstitutions.js'
 import custodiansRouter from './routes/custodians.js'
 import exchangeRatesRouter from './routes/exchangeRates.js'
 import goldHoldingsRouter from './routes/goldHoldings.js'
 import goldPurchaseAgreementsRouter from './routes/goldPurchaseAgreements.js'
 import indicatorsRouter from './routes/indicators.js'
+import invoicesRouter from './routes/invoices.js'
+import lsmConsignmentsRouter from './routes/lsmConsignments.js'
 import mineralMarketsRouter from './routes/mineralMarkets.js'
 import mineralPricesRouter from './routes/mineralPrices.js'
 import mineralTypesRouter from './routes/mineralTypes.js'
@@ -57,6 +60,9 @@ app.use('/api/gold-holdings', requireAuth, goldHoldingsRouter)
 app.use('/api/transportation-permits', requireAuth, transportationPermitsRouter)
 app.use('/api/refinery-batches', requireAuth, refineryBatchesRouter)
 app.use('/api/gold-purchase-agreements', requireAuth, goldPurchaseAgreementsRouter)
+app.use('/api/lsm-consignments', requireAuth, lsmConsignmentsRouter)
+app.use('/api/invoices', requireAuth, invoicesRouter)
+app.use('/api/creditors', requireAuth, creditorsRouter)
 
 app.listen(port, () => {
   console.log(`Server listening on http://localhost:${port}`)

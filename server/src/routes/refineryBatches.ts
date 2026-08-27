@@ -17,6 +17,7 @@ interface BatchRow {
   refinery_name: string
   seller_id: string
   seller_name: string
+  seller_type: 'ASM' | 'LSM'
   gold_type: string | null
   received_weight_grams: string
   received_at: string
@@ -92,7 +93,7 @@ function batchesQuery() {
   return db<BatchRow>('refinery_batches as b')
     .join('refineries as r', 'b.refinery_id', 'r.id')
     .join('sellers as s', 'b.seller_id', 's.id')
-    .select('b.*', 'r.name as refinery_name', 's.name as seller_name')
+    .select('b.*', 'r.name as refinery_name', 's.name as seller_name', 's.seller_type')
 }
 
 function toBatch(row: BatchRow, permitCount: number) {
@@ -103,6 +104,7 @@ function toBatch(row: BatchRow, permitCount: number) {
     refineryName: row.refinery_name,
     sellerId: row.seller_id,
     sellerName: row.seller_name,
+    sellerType: row.seller_type,
     goldType: row.gold_type,
     receivedWeightGrams: Number(row.received_weight_grams),
     receivedAt: row.received_at,
@@ -162,6 +164,19 @@ router.get('/:id', async (req, res) => {
     .where({ batch_id: req.params.id })
     .orderBy('created_at', 'desc')
   const itemsByResult = await getItemsByResult(results.map((r) => r.id))
+  const agreementRows = results.length
+    ? await db('gold_purchase_agreements')
+        .whereIn('result_id', results.map((r) => r.id))
+        .select('id', 'result_id')
+    : []
+  const agreementByResult = new Map(agreementRows.map((a) => [a.result_id, a.id as string]))
+  const standardInvoiceRows = agreementRows.length
+    ? await db('invoices')
+        .whereIn('agreement_id', agreementRows.map((a) => a.id))
+        .where('invoice_type', 'standard')
+        .select('agreement_id')
+    : []
+  const agreementIdsWithStandardInvoice = new Set(standardInvoiceRows.map((i) => i.agreement_id))
 
   res.json({
     ...toBatch(batchRow, permits.length),
@@ -171,7 +186,16 @@ router.get('/:id', async (req, res) => {
       holderName: p.holder_name,
       netWeightKg: Number(p.net_weight_kg),
     })),
-    results: results.map((r) => ({ ...toResult(r), items: itemsByResult.get(r.id) ?? [] })),
+    results: results.map((r) => {
+      const agreementId = agreementByResult.get(r.id) ?? null
+      return {
+        ...toResult(r),
+        items: itemsByResult.get(r.id) ?? [],
+        hasAgreement: agreementId !== null,
+        agreementId,
+        hasStandardInvoice: agreementId !== null && agreementIdsWithStandardInvoice.has(agreementId),
+      }
+    }),
   })
 })
 

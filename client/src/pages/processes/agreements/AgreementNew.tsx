@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Button } from '../../../components/ui/Button'
 import { PageHeader } from '../../../components/ui/PageHeader'
 import {
@@ -9,17 +9,20 @@ import {
   type EligibleRefineryResult,
   type Seller,
 } from '../../../lib/api'
+import { tzsAmountToWords } from '../../../lib/numberToWords'
 
 const inputClass =
   'mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 text-sm outline-none focus:border-navy-700'
 const labelClass = 'text-sm font-medium text-ink'
 
 export function AgreementNew() {
+  const location = useLocation()
+  const preselectedResultId = (location.state as { resultId?: string } | null)?.resultId ?? ''
+
   const [agreementNo, setAgreementNo] = useState('')
-  const [resultId, setResultId] = useState('')
+  const [resultId, setResultId] = useState(preselectedResultId)
   const [sellerBankAccountId, setSellerBankAccountId] = useState('')
   const [toRegion, setToRegion] = useState('')
-  const [totalValueWords, setTotalValueWords] = useState('')
   const [declarationDate, setDeclarationDate] = useState(new Date().toISOString().slice(0, 10))
   const [governmentWitnessName, setGovernmentWitnessName] = useState('')
   const [governmentWitnessPosition, setGovernmentWitnessPosition] = useState('')
@@ -42,6 +45,7 @@ export function AgreementNew() {
   }, [])
 
   const selectedResult = eligibleResults.find((r) => r.resultId === resultId)
+  const totalValueWords = selectedResult?.totalValueTzs != null ? tzsAmountToWords(selectedResult.totalValueTzs) : ''
 
   useEffect(() => {
     setSellerBankAccountId('')
@@ -50,7 +54,17 @@ export function AgreementNew() {
       return
     }
     getSeller(selectedResult.sellerId)
-      .then(setSeller)
+      .then((s) => {
+        setSeller(s)
+        // Most sellers only have one account, and picking it is easy to miss
+        // when the result arrived pre-selected (e.g. via the refinery batch
+        // shortcut) - default to the primary one (or the only one) so a
+        // required field isn't silently left blank.
+        const defaultAccount = s.bankAccounts.find((a) => a.isPrimary) ?? (s.bankAccounts.length === 1 ? s.bankAccounts[0] : undefined)
+        if (defaultAccount) {
+          setSellerBankAccountId(defaultAccount.id)
+        }
+      })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load seller'))
   }, [selectedResult?.sellerId])
 
@@ -161,8 +175,10 @@ export function AgreementNew() {
             <input
               id="totalValueWords"
               value={totalValueWords}
-              onChange={(e) => setTotalValueWords(e.target.value)}
-              className={inputClass}
+              placeholder={selectedResult ? undefined : 'Select a result first'}
+              disabled
+              readOnly
+              className={`${inputClass} cursor-not-allowed text-ink-muted`}
             />
           </div>
           <div>

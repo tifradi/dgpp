@@ -8,12 +8,14 @@ import {
   deactivateUser,
   getMineralMarkets,
   getRefineries,
+  getSellers,
   getUsers,
   resetUserPassword,
   updateUser,
   type AppUser,
   type MineralMarket,
   type Refinery,
+  type Seller,
 } from '../../lib/api'
 
 const inputClass =
@@ -24,11 +26,13 @@ function UserRow({
   user,
   refineries,
   mineralMarkets,
+  lsmSellers,
   onChanged,
 }: {
   user: AppUser
   refineries: Refinery[]
   mineralMarkets: MineralMarket[]
+  lsmSellers: Seller[]
   onChanged: (updated: AppUser) => void
 }) {
   const [resetting, setResetting] = useState(false)
@@ -39,6 +43,7 @@ function UserRow({
   const [editPhone, setEditPhone] = useState(user.phone)
   const [editRefineryId, setEditRefineryId] = useState(user.refineryId ?? '')
   const [editMineralMarketId, setEditMineralMarketId] = useState(user.mineralMarketId ?? '')
+  const [editLsmSellerId, setEditLsmSellerId] = useState(user.lsmSellerId ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -76,6 +81,7 @@ function UserRow({
     setEditPhone(user.phone)
     setEditRefineryId(user.refineryId ?? '')
     setEditMineralMarketId(user.mineralMarketId ?? '')
+    setEditLsmSellerId(user.lsmSellerId ?? '')
     setError(null)
     setEditing(true)
   }
@@ -91,6 +97,7 @@ function UserRow({
         phone: editPhone,
         refineryId: editRefineryId || undefined,
         mineralMarketId: editMineralMarketId || undefined,
+        lsmSellerId: editLsmSellerId || undefined,
       })
       onChanged(updated)
       setEditing(false)
@@ -109,6 +116,7 @@ function UserRow({
         <td className="px-4 py-3 text-ink-muted">{user.phone || '—'}</td>
         <td className="px-4 py-3 text-ink-muted">{user.refineryName ?? '—'}</td>
         <td className="px-4 py-3 text-ink-muted">{user.mineralMarketName ?? '—'}</td>
+        <td className="px-4 py-3 text-ink-muted">{user.lsmSellerName ?? '—'}</td>
         <td className="px-4 py-3">
           <span
             className={`rounded-full px-2 py-0.5 text-xs font-semibold capitalize ${
@@ -188,6 +196,17 @@ function UserRow({
               ))}
             </select>
           </div>
+          <div>
+            <label className={labelClass}>LSM seller</label>
+            <select value={editLsmSellerId} onChange={(e) => setEditLsmSellerId(e.target.value)} className={inputClass}>
+              <option value="">None</option>
+              {lsmSellers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="flex gap-3 sm:col-span-2">
             <Button type="submit" disabled={busy}>
               {busy ? 'Saving…' : 'Save changes'}
@@ -234,8 +253,10 @@ export function AdminUsers() {
   const [password, setPassword] = useState('')
   const [refineryId, setRefineryId] = useState('')
   const [mineralMarketId, setMineralMarketId] = useState('')
+  const [lsmSellerId, setLsmSellerId] = useState('')
   const [refineries, setRefineries] = useState<Refinery[]>([])
   const [mineralMarkets, setMineralMarkets] = useState<MineralMarket[]>([])
+  const [lsmSellers, setLsmSellers] = useState<Seller[]>([])
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
@@ -253,6 +274,9 @@ export function AdminUsers() {
     getMineralMarkets()
       .then((all) => setMineralMarkets(all.filter((m) => m.status === 'active')))
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load mineral markets'))
+    getSellers()
+      .then((all) => setLsmSellers(all.filter((s) => s.sellerType === 'LSM' && s.status === 'active')))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load LSM sellers'))
   }, [])
 
   function handleUserChanged(updated: AppUser) {
@@ -264,7 +288,15 @@ export function AdminUsers() {
     setError(null)
     setSubmitting(true)
     try {
-      const user = await createUser(name, email, phone, password, refineryId || undefined, mineralMarketId || undefined)
+      const user = await createUser(
+        name,
+        email,
+        phone,
+        password,
+        refineryId || undefined,
+        mineralMarketId || undefined,
+        lsmSellerId || undefined,
+      )
       setUsers((prev) => [user, ...prev])
       setName('')
       setEmail('')
@@ -272,6 +304,7 @@ export function AdminUsers() {
       setPassword('')
       setRefineryId('')
       setMineralMarketId('')
+      setLsmSellerId('')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create user')
     } finally {
@@ -357,6 +390,19 @@ export function AdminUsers() {
             ))}
           </select>
         </div>
+        <div>
+          <label htmlFor="lsmSellerId" className="text-sm font-medium text-ink">
+            LSM seller (optional)
+          </label>
+          <select id="lsmSellerId" value={lsmSellerId} onChange={(e) => setLsmSellerId(e.target.value)} className={inputClass}>
+            <option value="">None</option>
+            {lsmSellers.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </div>
         <Button type="submit" disabled={submitting}>
           {submitting ? 'Adding…' : 'Add user'}
         </Button>
@@ -373,6 +419,7 @@ export function AdminUsers() {
               <th className="px-4 py-3 font-medium">Phone</th>
               <th className="px-4 py-3 font-medium">Refinery</th>
               <th className="px-4 py-3 font-medium">Mineral market</th>
+              <th className="px-4 py-3 font-medium">LSM seller</th>
               <th className="px-4 py-3 font-medium">Status</th>
               <th className="px-4 py-3 font-medium">Created</th>
               <th className="px-4 py-3 font-medium" />
@@ -385,12 +432,13 @@ export function AdminUsers() {
                 user={u}
                 refineries={refineries}
                 mineralMarkets={mineralMarkets}
+                lsmSellers={lsmSellers}
                 onChanged={handleUserChanged}
               />
             ))}
             {users.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-4 py-6 text-center text-ink-muted">
+                <td colSpan={9} className="px-4 py-6 text-center text-ink-muted">
                   No users yet.
                 </td>
               </tr>

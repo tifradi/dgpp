@@ -18,6 +18,7 @@ const ROLES = [
   { name: 'Refinery Receiving', description: 'Consolidates granted permits into a received lot at their refinery.' },
   { name: 'Refinery Results', description: 'Records melting/sampling/assay results at their refinery.' },
   { name: 'Market Registrar', description: 'Registers gold and grants transport permits at their mineral market.' },
+  { name: 'LSM Officer', description: 'Records consignments and grants their own transport permits for one LSM seller.' },
   {
     name: 'Mining Commission Officer',
     description: 'Regulator oversight - read access across all markets, refineries, and agreements.',

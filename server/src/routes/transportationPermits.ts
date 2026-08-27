@@ -1,9 +1,17 @@
-import { Router } from 'express'
+import { Router, type Request, type Response } from 'express'
 import { nextId } from '../lib/db.js'
 import { db } from '../lib/knex.js'
 import { hasGlobalAccess } from '../lib/scope.js'
 
 const router = Router()
+
+function isMarketScoped(req: Request): boolean {
+  return !hasGlobalAccess(req.user) && (req.user?.roles ?? []).includes('Market Registrar')
+}
+
+function isLsmScoped(req: Request): boolean {
+  return !hasGlobalAccess(req.user) && (req.user?.roles ?? []).includes('LSM Officer')
+}
 
 interface PermitRow {
   id: string
@@ -119,37 +127,13 @@ function toPermit(row: PermitRow) {
   }
 }
 
-router.get('/', async (req, res) => {
-  let query = permitsQuery()
-  if (req.query.status === 'in_transit' || req.query.status === 'received') {
-    query = query.where('p.status', req.query.status)
-  }
-  if (typeof req.query.sellerId === 'string' && req.query.sellerId) {
-    query = query.where('p.seller_id', req.query.sellerId)
-  }
-  if (typeof req.query.destinationRefineryId === 'string' && req.query.destinationRefineryId) {
-    query = query.where('p.refinery_id', req.query.destinationRefineryId)
-  }
-  if (typeof req.query.destinationSellerId === 'string' && req.query.destinationSellerId) {
-    query = query.where('p.destination_seller_id', req.query.destinationSellerId)
-  }
-  if (!hasGlobalAccess(req.user) && (req.user?.roles ?? []).includes('Market Registrar')) {
-    query = query.where('p.mineral_market_id', req.user!.mineralMarketId)
-  }
-  const permits = await query.orderBy('p.created_at', 'desc')
-  res.json(permits.map(toPermit))
-})
-
-router.post('/', async (req, res) => {
-  if (!(req.user?.roles ?? []).includes('Market Registrar')) {
-    res.status(403).json({ message: 'Only Market Registrar staff can register gold and grant a permit' })
-    return
-  }
-  if (!req.user?.mineralMarketId) {
-    res.status(400).json({ message: 'Your account has no mineral market assigned - contact an administrator' })
-    return
-  }
-
+/**
+ * Shared by POST / and PUT /:id - validates and normalizes every field
+ * except permit_no uniqueness (checked per-route, since create/update
+ * differ there) and mineral_market_id (forced by the caller's route, not
+ * user input). Writes an error response and returns null on failure.
+ */
+async function validatePermitFields(body: Record<string, unknown>, res: Response) {
   const {
     permitNo,
     sellerId,
@@ -177,76 +161,76 @@ router.post('/', async (req, res) => {
     cifPaidTzs,
     receiptNo,
     mcSealsNo,
-  } = req.body ?? {}
+  } = body
 
   if (typeof permitNo !== 'string' || !permitNo.trim()) {
     res.status(400).json({ message: 'Permit number is required' })
-    return
+    return null
   }
   if (typeof sellerId !== 'string' || !sellerId.trim()) {
     res.status(400).json({ message: 'Seller (registering this gold) is required' })
-    return
+    return null
   }
   const netWeight = Number(netWeightKg)
   if (!Number.isFinite(netWeight) || netWeight <= 0) {
     res.status(400).json({ message: 'Net weight (kg) must be a positive number' })
-    return
+    return null
   }
   if (typeof mineralTypeId !== 'string' || !mineralTypeId.trim()) {
     res.status(400).json({ message: 'Mineral type is required' })
-    return
+    return null
   }
 
   if (destinationType !== 'refinery' && destinationType !== 'seller') {
     res.status(400).json({ message: 'Destination type must be "refinery" or "seller"' })
-    return
+    return null
   }
   const hasRefineryDestination = typeof refineryId === 'string' && refineryId.trim().length > 0
   const hasSellerDestination = typeof destinationSellerId === 'string' && destinationSellerId.trim().length > 0
   if (destinationType === 'refinery' && !hasRefineryDestination) {
     res.status(400).json({ message: 'Destination refinery is required' })
-    return
+    return null
   }
   if (destinationType === 'seller' && !hasSellerDestination) {
     res.status(400).json({ message: 'Destination seller is required' })
-    return
+    return null
   }
   if (destinationType === 'seller' && destinationSellerId === sellerId) {
     res.status(400).json({ message: 'Destination seller cannot be the same as the registering seller' })
-    return
+    return null
   }
 
   const seller = await db('sellers').where({ id: sellerId }).first()
   if (!seller) {
     res.status(400).json({ message: 'Selected seller does not exist' })
-    return
+    return null
   }
   if (hasRefineryDestination) {
     const refinery = await db('refineries').where({ id: refineryId }).first()
     if (!refinery) {
       res.status(400).json({ message: 'Selected refinery does not exist' })
-      return
+      return null
     }
   }
   if (hasSellerDestination) {
     const destSeller = await db('sellers').where({ id: destinationSellerId }).first()
     if (!destSeller) {
       res.status(400).json({ message: 'Selected destination seller does not exist' })
-      return
+      return null
     }
   }
 
   const mineralType = await db('mineral_types').where({ id: mineralTypeId }).first()
   if (!mineralType) {
     res.status(400).json({ message: 'Selected mineral type does not exist' })
-    return
+    return null
   }
   const hasProducedAt = typeof producedAtId === 'string' && producedAtId.trim().length > 0
   if (hasProducedAt) {
     const license = await db('mining_licenses').where({ id: producedAtId }).first()
     if (!license) {
       res.status(400).json({ message: 'Selected mining license does not exist' })
-      return
+      return null
     }
   }
 
@@ -256,20 +240,12 @@ router.post('/', async (req, res) => {
     const district = await db('districts').where({ id: districtId }).first()
     if (!district) {
       res.status(400).json({ message: 'Selected district does not exist' })
-      return
+      return null
     }
     if (!hasRegion || district.region_id !== regionId) {
       res.status(400).json({ message: 'Selected district does not belong to the selected region' })
-      return
+      return null
     }
-  }
-
-  const existing = await db('transportation_permits')
-    .whereRaw('LOWER(permit_no) = ?', [permitNo.trim().toLowerCase()])
-    .first()
-  if (existing) {
-    res.status(409).json({ message: 'A permit with this number already exists' })
-    return
   }
 
   const grossWeight = grossWeightKg === undefined || grossWeightKg === null || grossWeightKg === '' ? null : Number(grossWeightKg)
@@ -288,42 +264,120 @@ router.post('/', async (req, res) => {
   const hivLevy = hivLevyTzs === undefined || hivLevyTzs === null || hivLevyTzs === '' ? null : Number(hivLevyTzs)
   const cifPaid = cifPaidTzs === undefined || cifPaidTzs === null || cifPaidTzs === '' ? null : Number(cifPaidTzs)
 
+  return {
+    seller,
+    fields: {
+      permit_no: (permitNo as string).trim(),
+      seller_id: sellerId,
+      holder_name: seller.name,
+      mineral_type_id: mineralTypeId,
+      net_weight_kg: netWeight,
+      gross_weight_kg: grossWeight,
+      produced_at_id: hasProducedAt ? producedAtId : null,
+      region_id: hasRegion ? regionId : null,
+      district_id: hasDistrict ? districtId : null,
+      total_value_tzs: totalValue,
+      royalty_paid_tzs: royalty,
+      destination_type: destinationType,
+      refinery_id: destinationType === 'refinery' ? refineryId : null,
+      destination_seller_id: destinationType === 'seller' ? destinationSellerId : null,
+      route: typeof route === 'string' && route.trim() ? route.trim() : null,
+      validity_days: validity,
+      issued_date: typeof issuedDate === 'string' && issuedDate.trim() ? issuedDate.trim() : null,
+      authorized_officer_name:
+        typeof authorizedOfficerName === 'string' && authorizedOfficerName.trim() ? authorizedOfficerName.trim() : null,
+      holder_license_no: seller.mining_dealer_license_no,
+      holder_address: seller.postal_address ?? seller.phone ?? null,
+      package_count: packages,
+      processing_weight_before_kg: processingBefore,
+      processing_weight_after_kg: processingAfter,
+      purchase_period_from:
+        typeof purchasePeriodFrom === 'string' && purchasePeriodFrom.trim() ? purchasePeriodFrom.trim() : null,
+      purchase_period_to: typeof purchasePeriodTo === 'string' && purchasePeriodTo.trim() ? purchasePeriodTo.trim() : null,
+      hiv_levy_tzs: hivLevy,
+      cif_paid_tzs: cifPaid,
+      receipt_no: typeof receiptNo === 'string' && receiptNo.trim() ? receiptNo.trim() : null,
+      mc_seals_no: typeof mcSealsNo === 'string' && mcSealsNo.trim() ? mcSealsNo.trim() : null,
+    },
+  }
+}
+
+router.get('/', async (req, res) => {
+  let query = permitsQuery()
+  if (req.query.status === 'in_transit' || req.query.status === 'received') {
+    query = query.where('p.status', req.query.status)
+  }
+  if (typeof req.query.sellerId === 'string' && req.query.sellerId) {
+    query = query.where('p.seller_id', req.query.sellerId)
+  }
+  if (typeof req.query.destinationRefineryId === 'string' && req.query.destinationRefineryId) {
+    query = query.where('p.refinery_id', req.query.destinationRefineryId)
+  }
+  if (typeof req.query.destinationSellerId === 'string' && req.query.destinationSellerId) {
+    query = query.where('p.destination_seller_id', req.query.destinationSellerId)
+  }
+  if (isMarketScoped(req)) {
+    query = query.where('p.mineral_market_id', req.user!.mineralMarketId)
+  }
+  if (isLsmScoped(req)) {
+    query = query.where('p.seller_id', req.user!.lsmSellerId)
+  }
+  const permits = await query.orderBy('p.created_at', 'desc')
+  res.json(permits.map(toPermit))
+})
+
+router.get('/:id', async (req, res) => {
+  const row = await permitsQuery().where('p.id', req.params.id).first()
+  if (
+    !row ||
+    (isMarketScoped(req) && row.mineral_market_id !== req.user!.mineralMarketId) ||
+    (isLsmScoped(req) && row.seller_id !== req.user!.lsmSellerId)
+  ) {
+    res.status(404).json({ message: 'Permit not found' })
+    return
+  }
+  res.json(toPermit(row))
+})
+
+router.post('/', async (req, res) => {
+  const roles = req.user?.roles ?? []
+  const isMarketRegistrar = roles.includes('Market Registrar')
+  const isLsmOfficer = roles.includes('LSM Officer')
+  if (!isMarketRegistrar && !isLsmOfficer) {
+    res.status(403).json({ message: 'Only Market Registrar or LSM Officer staff can register gold and grant a permit' })
+    return
+  }
+  if (isMarketRegistrar && !req.user?.mineralMarketId) {
+    res.status(400).json({ message: 'Your account has no mineral market assigned - contact an administrator' })
+    return
+  }
+  if (isLsmOfficer && !req.user?.lsmSellerId) {
+    res.status(400).json({ message: 'Your account has no LSM seller assigned - contact an administrator' })
+    return
+  }
+
+  const existing = await db('transportation_permits')
+    .whereRaw('LOWER(permit_no) = ?', [((req.body?.permitNo as string) ?? '').trim().toLowerCase()])
+    .first()
+  if (existing) {
+    res.status(409).json({ message: 'A permit with this number already exists' })
+    return
+  }
+
+  const validated = await validatePermitFields(req.body ?? {}, res)
+  if (!validated) return
+
+  // An LSM Officer grants a permit for their own seller and doesn't
+  // operate through a mineral market - mineral_market_id stays null.
+  if (isLsmOfficer && validated.seller.id !== req.user!.lsmSellerId) {
+    res.status(403).json({ message: 'LSM Officers can only register gold for their own LSM seller' })
+    return
+  }
+
   const permit = {
     id: nextId(),
-    permit_no: permitNo.trim(),
-    seller_id: sellerId,
-    holder_name: seller.name,
-    mineral_type_id: mineralTypeId,
-    net_weight_kg: netWeight,
-    gross_weight_kg: grossWeight,
-    produced_at_id: hasProducedAt ? producedAtId : null,
-    region_id: hasRegion ? regionId : null,
-    district_id: hasDistrict ? districtId : null,
-    mineral_market_id: req.user!.mineralMarketId,
-    total_value_tzs: totalValue,
-    royalty_paid_tzs: royalty,
-    destination_type: destinationType,
-    refinery_id: destinationType === 'refinery' ? refineryId : null,
-    destination_seller_id: destinationType === 'seller' ? destinationSellerId : null,
-    route: typeof route === 'string' && route.trim() ? route.trim() : null,
-    validity_days: validity,
-    issued_date: typeof issuedDate === 'string' && issuedDate.trim() ? issuedDate.trim() : null,
-    authorized_officer_name:
-      typeof authorizedOfficerName === 'string' && authorizedOfficerName.trim()
-        ? authorizedOfficerName.trim()
-        : null,
-    holder_license_no: seller.mining_dealer_license_no,
-    holder_address: seller.postal_address ?? seller.phone ?? null,
-    package_count: packages,
-    processing_weight_before_kg: processingBefore,
-    processing_weight_after_kg: processingAfter,
-    purchase_period_from:
-      typeof purchasePeriodFrom === 'string' && purchasePeriodFrom.trim() ? purchasePeriodFrom.trim() : null,
-    purchase_period_to: typeof purchasePeriodTo === 'string' && purchasePeriodTo.trim() ? purchasePeriodTo.trim() : null,
-    hiv_levy_tzs: hivLevy,
-    cif_paid_tzs: cifPaid,
-    receipt_no: typeof receiptNo === 'string' && receiptNo.trim() ? receiptNo.trim() : null,
-    mc_seals_no: typeof mcSealsNo === 'string' && mcSealsNo.trim() ? mcSealsNo.trim() : null,
+    ...validated.fields,
+    mineral_market_id: isMarketRegistrar ? req.user!.mineralMarketId : null,
     status: 'in_transit',
     created_at: new Date(),
   }
@@ -331,6 +385,40 @@ router.post('/', async (req, res) => {
 
   const row = await permitsQuery().where('p.id', permit.id).first()
   res.status(201).json(toPermit(row as PermitRow))
+})
+
+router.put('/:id', async (req, res) => {
+  const permit = await db('transportation_permits').where({ id: req.params.id }).first()
+  if (!permit || (isMarketScoped(req) && permit.mineral_market_id !== req.user!.mineralMarketId)) {
+    res.status(404).json({ message: 'Permit not found' })
+    return
+  }
+  if (!(req.user?.roles ?? []).includes('Market Registrar')) {
+    res.status(403).json({ message: 'Only Market Registrar staff can edit a permit' })
+    return
+  }
+  if (permit.status !== 'in_transit') {
+    res.status(400).json({ message: 'Only permits still in transit can be edited' })
+    return
+  }
+
+  const permitNo = (req.body?.permitNo as string) ?? ''
+  const duplicate = await db('transportation_permits')
+    .whereRaw('LOWER(permit_no) = ?', [permitNo.trim().toLowerCase()])
+    .whereNot({ id: req.params.id })
+    .first()
+  if (duplicate) {
+    res.status(409).json({ message: 'A permit with this number already exists' })
+    return
+  }
+
+  const validated = await validatePermitFields(req.body ?? {}, res)
+  if (!validated) return
+
+  await db('transportation_permits').where({ id: req.params.id }).update(validated.fields)
+
+  const row = await permitsQuery().where('p.id', req.params.id).first()
+  res.json(toPermit(row as PermitRow))
 })
 
 /**
