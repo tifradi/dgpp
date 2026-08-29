@@ -1,3 +1,4 @@
+import type { Request } from 'express'
 import type { AuthUser } from './auth.js'
 
 /**
@@ -21,4 +22,10 @@ export const GLOBAL_ROLES = [
 
 export function hasGlobalAccess(user: AuthUser | undefined): boolean {
   return (user?.roles ?? []).some((r) => GLOBAL_ROLES.includes(r))
+}
+
+/** Refinery Receiving/Results staff are scoped to their own refinery (req.user.refineryId) wherever this is true. */
+export function isRefineryScoped(req: Request): boolean {
+  const roles = req.user?.roles ?? []
+  return !hasGlobalAccess(req.user) && (roles.includes('Refinery Receiving') || roles.includes('Refinery Results'))
 }

@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express'
 import { nextId } from '../lib/db.js'
 import { db } from '../lib/knex.js'
-import { hasGlobalAccess } from '../lib/scope.js'
+import { hasGlobalAccess, isRefineryScoped } from '../lib/scope.js'
 
 const router = Router()
 
@@ -322,6 +322,9 @@ router.get('/', async (req, res) => {
   if (isLsmScoped(req)) {
     query = query.where('p.seller_id', req.user!.lsmSellerId)
   }
+  if (isRefineryScoped(req)) {
+    query = query.where('p.refinery_id', req.user!.refineryId)
+  }
   const permits = await query.orderBy('p.created_at', 'desc')
   res.json(permits.map(toPermit))
 })
@@ -331,7 +334,8 @@ router.get('/:id', async (req, res) => {
   if (
     !row ||
     (isMarketScoped(req) && row.mineral_market_id !== req.user!.mineralMarketId) ||
-    (isLsmScoped(req) && row.seller_id !== req.user!.lsmSellerId)
+    (isLsmScoped(req) && row.seller_id !== req.user!.lsmSellerId) ||
+    (isRefineryScoped(req) && row.refinery_id !== req.user!.refineryId)
   ) {
     res.status(404).json({ message: 'Permit not found' })
     return

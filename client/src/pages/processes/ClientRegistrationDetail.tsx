@@ -124,6 +124,12 @@ export function ClientRegistrationDetail() {
             <dt className="text-ink-muted">Signed form</dt>
             <dd className="font-medium text-navy-900">{record.signedFormFileName ?? '—'}</dd>
           </div>
+          {record.sourceRef && (
+            <div>
+              <dt className="text-ink-muted">Source reference</dt>
+              <dd className="font-medium text-navy-900">{record.sourceRef}</dd>
+            </div>
+          )}
         </dl>
       </div>
     </>

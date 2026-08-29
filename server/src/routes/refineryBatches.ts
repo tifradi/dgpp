@@ -1,14 +1,9 @@
-import { Router, type Request } from 'express'
+import { Router } from 'express'
 import { nextId } from '../lib/db.js'
 import { db } from '../lib/knex.js'
-import { hasGlobalAccess } from '../lib/scope.js'
+import { isRefineryScoped } from '../lib/scope.js'
 
 const router = Router()
-
-function isRefineryScoped(req: Request): boolean {
-  const roles = req.user?.roles ?? []
-  return !hasGlobalAccess(req.user) && (roles.includes('Refinery Receiving') || roles.includes('Refinery Results'))
-}
 
 interface BatchRow {
   id: string
@@ -30,6 +25,8 @@ interface PermitSummaryRow {
   permit_no: string
   holder_name: string
   net_weight_kg: string
+  mineral_type_id: string
+  mineral_type_name: string
 }
 
 interface ResultRow {
@@ -158,8 +155,9 @@ router.get('/:id', async (req, res) => {
   }
   const permits = await db<PermitSummaryRow>('refinery_batch_permits as rbp')
     .join('transportation_permits as p', 'rbp.permit_id', 'p.id')
+    .join('mineral_types as mt', 'p.mineral_type_id', 'mt.id')
     .where('rbp.batch_id', req.params.id)
-    .select('p.id', 'p.permit_no', 'p.holder_name', 'p.net_weight_kg')
+    .select('p.id', 'p.permit_no', 'p.holder_name', 'p.net_weight_kg', 'p.mineral_type_id', 'mt.name as mineral_type_name')
   const results = await db<ResultRow>('refinery_results')
     .where({ batch_id: req.params.id })
     .orderBy('created_at', 'desc')
@@ -185,6 +183,8 @@ router.get('/:id', async (req, res) => {
       permitNo: p.permit_no,
       holderName: p.holder_name,
       netWeightKg: Number(p.net_weight_kg),
+      mineralTypeId: p.mineral_type_id,
+      mineralTypeName: p.mineral_type_name,
     })),
     results: results.map((r) => {
       const agreementId = agreementByResult.get(r.id) ?? null
@@ -335,9 +335,9 @@ router.post('/:id/results', async (req, res) => {
     mineralTypeId: string
     meltedWeightGrams: number
     purityPercent: number
-    pricePerGramTzs: number | null
+    pricePerGramTzs: number
     fineWeightGrams: number
-    totalValueTzs: number | null
+    totalValueTzs: number
   }
   const parsedItems: ParsedItem[] = []
 
@@ -364,19 +364,22 @@ router.post('/:id/results', async (req, res) => {
       return
     }
 
+    // Price always comes from the mineral price list, never a figure typed
+    // in by the refinery officer - if none is on file for this date they
+    // must ask an administrator to set one before the result can be recorded.
     const priceRow = await db('mineral_prices')
       .where({ mineral_type_id: mineralTypeId, price_date: resultDate })
       .first()
-    let price: number | null
-    if (priceRow) {
-      price = Number(priceRow.price_per_gram_tzs)
-    } else {
-      const submittedPrice = Number(item.pricePerGramTzs)
-      price = Number.isFinite(submittedPrice) && submittedPrice > 0 ? submittedPrice : null
+    if (!priceRow) {
+      res.status(400).json({
+        message: `No price on file for ${mineralType.name} on ${resultDate}. Ask an administrator to set one in Mineral Prices before recording this result.`,
+      })
+      return
     }
+    const price = Number(priceRow.price_per_gram_tzs)
 
     const fineWeight = melted * (purity / 100)
-    const totalValue = price === null ? null : fineWeight * price
+    const totalValue = fineWeight * price
 
     parsedItems.push({
       mineralTypeId,
@@ -396,9 +399,7 @@ router.post('/:id/results', async (req, res) => {
     purity_percent: primary.purityPercent,
     fine_weight_grams: parsedItems.reduce((sum, i) => sum + i.fineWeightGrams, 0),
     price_per_gram_tzs: primary.pricePerGramTzs,
-    total_value_tzs: parsedItems.some((i) => i.totalValueTzs === null)
-      ? null
-      : parsedItems.reduce((sum, i) => sum + (i.totalValueTzs ?? 0), 0),
+    total_value_tzs: parsedItems.reduce((sum, i) => sum + i.totalValueTzs, 0),
     decision,
     result_date: resultDate,
     notes: typeof notes === 'string' && notes.trim() ? notes.trim() : null,

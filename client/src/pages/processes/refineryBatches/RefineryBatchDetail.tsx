@@ -31,15 +31,45 @@ function formatTzs(amount: number): string {
 interface ItemFormRow {
   key: number
   mineralTypeId: string
+  mineralTypeName: string
+  /** True for a mineral already declared on the batch's received permits - its type can't be changed here. */
+  mineralLocked: boolean
   meltedWeightGrams: string
   purityPercent: string
   pricePerGramTzs: string
-  priceLocked: boolean
+  priceResolved: boolean
 }
 
 let nextRowKey = 1
+
+function receivedRow(mineralTypeId: string, mineralTypeName: string): ItemFormRow {
+  return {
+    key: nextRowKey++,
+    mineralTypeId,
+    mineralTypeName,
+    mineralLocked: true,
+    meltedWeightGrams: '',
+    purityPercent: '',
+    pricePerGramTzs: '',
+    priceResolved: false,
+  }
+}
+
 function blankRow(): ItemFormRow {
-  return { key: nextRowKey++, mineralTypeId: '', meltedWeightGrams: '', purityPercent: '', pricePerGramTzs: '', priceLocked: false }
+  return {
+    key: nextRowKey++,
+    mineralTypeId: '',
+    mineralTypeName: '',
+    mineralLocked: false,
+    meltedWeightGrams: '',
+    purityPercent: '',
+    pricePerGramTzs: '',
+    priceResolved: false,
+  }
+}
+
+function initialRows(receivedMinerals: { id: string; name: string }[]): ItemFormRow[] {
+  return receivedMinerals.length > 0 ? receivedMinerals.map((m) => receivedRow(m.id, m.name)) : [blankRow()]
 }
 
 function rowFineWeight(row: ItemFormRow): number | null {

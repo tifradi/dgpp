@@ -42,8 +42,26 @@ export function clearStoredToken(): void {
   localStorage.removeItem(TOKEN_STORAGE_KEY)
 }
 
+const REQUEST_TIMEOUT_MS = 15000
+
+/** Wraps fetch with an abort timeout so a dead/hung backend surfaces an error instead of leaving callers waiting forever. */
+async function fetchWithTimeout(path: string, init: RequestInit = {}): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  try {
+    return await fetch(path, { ...init, signal: controller.signal })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('The request timed out. Please try again.')
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function postJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetchWithTimeout(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -61,7 +79,7 @@ function authHeaders(): Record<string, string> {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(path, { headers: authHeaders() })
+  const res = await fetchWithTimeout(path, { headers: authHeaders() })
   if (!res.ok) {
     throw new Error(`Request to ${path} failed with status ${res.status}`)
   }
@@ -69,7 +87,7 @@ async function getJson<T>(path: string): Promise<T> {
 }
 
 async function postJsonAuthed<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetchWithTimeout(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
@@ -82,7 +100,7 @@ async function postJsonAuthed<T>(path: string, body: unknown): Promise<T> {
 }
 
 async function postFormAuthed<T>(path: string, formData: FormData): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetchWithTimeout(path, {
     method: 'POST',
     headers: authHeaders(),
     body: formData,
@@ -95,7 +113,7 @@ async function postFormAuthed<T>(path: string, formData: FormData): Promise<T> {
 }
 
 async function putJsonAuthed<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetchWithTimeout(path, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
@@ -108,7 +126,7 @@ async function putJsonAuthed<T>(path: string, body: unknown): Promise<T> {
 }
 
 async function deleteAuthed<T>(path: string): Promise<T> {
-  const res = await fetch(path, { method: 'DELETE', headers: authHeaders() })
+  const res = await fetchWithTimeout(path, { method: 'DELETE', headers: authHeaders() })
   const data = await res.json()
   if (!res.ok) {
     throw new Error(data.message ?? 'Request failed')
@@ -256,6 +274,8 @@ export type RegistrationStage = PaymentStage
 
 export interface Registration {
   id: string
+  /** Set only when this record was pushed in from the external gold-registration system. */
+  sourceRef: string | null
   clientName: string
   clientContact: string
   refineryName: string
@@ -771,7 +791,14 @@ export interface RefineryResult {
 }
 
 export interface RefineryBatchDetail extends RefineryBatch {
-  permits: { id: string; permitNo: string; holderName: string; netWeightKg: number }[]
+  permits: {
+    id: string
+    permitNo: string
+    holderName: string
+    netWeightKg: number
+    mineralTypeId: string
+    mineralTypeName: string
+  }[]
   results: RefineryResult[]
 }
 
@@ -799,7 +826,6 @@ export interface NewRefineryResultItemInput {
   mineralTypeId: string
   meltedWeightGrams: string
   purityPercent: string
-  pricePerGramTzs: string
 }
 
 export function createRefineryResult(

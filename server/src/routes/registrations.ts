@@ -2,31 +2,69 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Router } from 'express'
 import multer from 'multer'
-import { nextId, registrations, STAGE_ORDER, type Registration } from '../lib/db.js'
+import { nextId, STAGE_ORDER } from '../lib/db.js'
+import { db } from '../lib/knex.js'
 
-const uploadsDir = path.join(process.cwd(), 'uploads')
+export const uploadsDir = path.join(process.cwd(), 'uploads')
 fs.mkdirSync(uploadsDir, { recursive: true })
 const upload = multer({ dest: uploadsDir, limits: { fileSize: 10 * 1024 * 1024 } })
 
 // Demo-only stand-in for a real gold price feed - TZS per gram at 100% purity.
 const DEMO_GOLD_PRICE_PER_GRAM_TZS = 195_000
 
+export interface RegistrationRow {
+  id: string
+  source_ref: string | null
+  client_name: string
+  client_contact: string
+  refinery_name: string
+  gold_weight_grams: number
+  assay_purity_percent: number
+  assay_notes: string | null
+  decision: string
+  signed_form_file_name: string | null
+  signed_form_stored_name: string | null
+  stage: string
+  payment_amount: number | null
+  submitted_at: Date
+}
+
+export function toRegistration(row: RegistrationRow) {
+  return {
+    id: row.id,
+    sourceRef: row.source_ref,
+    clientName: row.client_name,
+    clientContact: row.client_contact,
+    refineryName: row.refinery_name,
+    goldWeightGrams: Number(row.gold_weight_grams),
+    assayPurityPercent: Number(row.assay_purity_percent),
+    assayNotes: row.assay_notes ?? '',
+    decision: row.decision,
+    signedFormFileName: row.signed_form_file_name,
+    stage: row.stage,
+    paymentAmount: row.payment_amount === null ? null : Number(row.payment_amount),
+    locked: true as const,
+    submittedAt: row.submitted_at,
+  }
+}
+
 const router = Router()
 
-router.get('/', (_req, res) => {
-  res.json([...registrations].sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)))
+router.get('/', async (_req, res) => {
+  const rows = await db<RegistrationRow>('registrations').orderBy('submitted_at', 'desc')
+  res.json(rows.map(toRegistration))
 })
 
-router.get('/:id', (req, res) => {
-  const record = registrations.find((r) => r.id === req.params.id)
-  if (!record) {
+router.get('/:id', async (req, res) => {
+  const row = await db<RegistrationRow>('registrations').where('id', req.params.id).first()
+  if (!row) {
     res.status(404).json({ message: 'Registration not found' })
     return
   }
-  res.json(record)
+  res.json(toRegistration(row))
 })
 
-router.post('/', upload.single('signedForm'), (req, res) => {
+router.post('/', upload.single('signedForm'), async (req, res) => {
   const {
     clientName,
     clientContact,
@@ -61,23 +99,24 @@ router.post('/', upload.single('signedForm'), (req, res) => {
     return
   }
 
-  const record: Registration = {
+  const row: RegistrationRow = {
     id: nextId(),
-    clientName: clientName.trim(),
-    clientContact: clientContact.trim(),
-    refineryName: refineryName.trim(),
-    goldWeightGrams: Number(goldWeightGrams),
-    assayPurityPercent: Number(assayPurityPercent),
-    assayNotes: typeof assayNotes === 'string' ? assayNotes.trim() : '',
+    source_ref: null,
+    client_name: clientName.trim(),
+    client_contact: clientContact.trim(),
+    refinery_name: refineryName.trim(),
+    gold_weight_grams: Number(goldWeightGrams),
+    assay_purity_percent: Number(assayPurityPercent),
+    assay_notes: typeof assayNotes === 'string' ? assayNotes.trim() : null,
     decision: 'agree',
-    signedFormFileName: req.file.originalname,
+    signed_form_file_name: req.file.originalname,
+    signed_form_stored_name: req.file.filename,
     stage: 'received',
-    paymentAmount: null,
-    locked: true,
-    submittedAt: new Date().toISOString(),
+    payment_amount: null,
+    submitted_at: new Date(),
   }
-  registrations.push(record)
-  res.status(201).json(record)
+  await db('registrations').insert(row)
+  res.status(201).json(toRegistration(row))
 })
 
 /**
@@ -86,26 +125,30 @@ router.post('/', upload.single('signedForm'), (req, res) => {
  * not from a button the client can click. Kept here so the tracker UI is
  * demonstrable without those integrations wired up.
  */
-router.post('/:id/advance-stage', (req, res) => {
-  const record = registrations.find((r) => r.id === req.params.id)
-  if (!record) {
+router.post('/:id/advance-stage', async (req, res) => {
+  const row = await db<RegistrationRow>('registrations').where('id', req.params.id).first()
+  if (!row) {
     res.status(404).json({ message: 'Registration not found' })
     return
   }
 
-  const currentIndex = STAGE_ORDER.indexOf(record.stage)
+  const currentIndex = STAGE_ORDER.indexOf(row.stage as (typeof STAGE_ORDER)[number])
   if (currentIndex === STAGE_ORDER.length - 1) {
     res.status(400).json({ message: 'This record is already at its final stage' })
     return
   }
 
-  record.stage = STAGE_ORDER[currentIndex + 1]
-  if (record.stage === 'payment_completed') {
-    record.paymentAmount = Math.round(
-      record.goldWeightGrams * (record.assayPurityPercent / 100) * DEMO_GOLD_PRICE_PER_GRAM_TZS,
-    )
-  }
-  res.json(record)
+  const nextStage = STAGE_ORDER[currentIndex + 1]
+  const paymentAmount =
+    nextStage === 'payment_completed'
+      ? Math.round(
+          Number(row.gold_weight_grams) * (Number(row.assay_purity_percent) / 100) *
+            DEMO_GOLD_PRICE_PER_GRAM_TZS,
+        )
+      : row.payment_amount
+
+  await db('registrations').where('id', row.id).update({ stage: nextStage, payment_amount: paymentAmount })
+  res.json(toRegistration({ ...row, stage: nextStage, payment_amount: paymentAmount }))
 })
 
 export default router
