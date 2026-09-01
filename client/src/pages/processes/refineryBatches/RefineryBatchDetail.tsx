@@ -86,17 +86,30 @@ function rowTotalValue(row: ItemFormRow): number | null {
   return fine * price
 }
 
+async function lookupPrice(mineralTypeId: string, date: string): Promise<{ price: string; resolved: boolean }> {
+  if (!mineralTypeId) return { price: '', resolved: false }
+  try {
+    const prices = await getMineralPrices({ mineralTypeId, date })
+    const priceToday = prices.find((p) => p.priceDate === date)
+    return priceToday ? { price: String(priceToday.pricePerGramTzs), resolved: true } : { price: '', resolved: false }
+  } catch {
+    return { price: '', resolved: false }
+  }
+}
+
 function ResultForm({
   batchId,
   resultCount,
+  receivedMinerals,
   onRecorded,
 }: {
   batchId: string
   resultCount: number
+  receivedMinerals: { id: string; name: string }[]
   onRecorded: () => void
 }) {
   const [mineralTypes, setMineralTypes] = useState<MineralType[]>([])
-  const [rows, setRows] = useState<ItemFormRow[]>([blankRow()])
+  const [rows, setRows] = useState<ItemFormRow[]>(() => initialRows(receivedMinerals))
   const [decision, setDecision] = useState<'agreed' | 'disputed'>('agreed')
   const [resultDate, setResultDate] = useState(new Date().toISOString().slice(0, 10))
   const [notes, setNotes] = useState('')
@@ -109,24 +122,35 @@ function ResultForm({
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load mineral types'))
   }, [])
 
+  // Re-resolves price for every row currently holding a mineral type whenever
+  // the result date changes (including the initial mount, for the
+  // received-mineral rows pre-populated above) - price always tracks the
+  // mineral price list for that date, never a figure typed in by the officer.
+  useEffect(() => {
+    let cancelled = false
+    const mineralIds = Array.from(new Set(rows.map((r) => r.mineralTypeId).filter(Boolean)))
+    mineralIds.forEach((mineralTypeId) => {
+      lookupPrice(mineralTypeId, resultDate).then(({ price, resolved }) => {
+        if (cancelled) return
+        setRows((prev) =>
+          prev.map((r) => (r.mineralTypeId === mineralTypeId ? { ...r, pricePerGramTzs: price, priceResolved: resolved } : r)),
+        )
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally excludes rows to avoid refetching on every keystroke
+  }, [resultDate])
+
   function updateRow(key: number, patch: Partial<ItemFormRow>) {
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)))
   }
 
   async function handleMineralChange(key: number, mineralTypeId: string) {
-    updateRow(key, { mineralTypeId })
-    if (!mineralTypeId) return
-    try {
-      const prices = await getMineralPrices({ mineralTypeId, date: resultDate })
-      const priceToday = prices.find((p) => p.priceDate === resultDate)
-      if (priceToday) {
-        updateRow(key, { pricePerGramTzs: String(priceToday.pricePerGramTzs), priceLocked: true })
-      } else {
-        updateRow(key, { pricePerGramTzs: '', priceLocked: false })
-      }
-    } catch {
-      updateRow(key, { priceLocked: false })
-    }
+    updateRow(key, { mineralTypeId, pricePerGramTzs: '', priceResolved: false })
+    const { price, resolved } = await lookupPrice(mineralTypeId, resultDate)
+    updateRow(key, { pricePerGramTzs: price, priceResolved: resolved })
   }
 
   function addRow() {
@@ -138,10 +162,17 @@ function ResultForm({
   }
 
   const totalValuePayable = rows.reduce((sum, r) => sum + (rowTotalValue(r) ?? 0), 0)
+  const hasUnresolvedPrice = rows.some((r) => r.mineralTypeId && !r.priceResolved)
+  const hasIncompleteRow = rows.some((r) => !r.mineralTypeId || !r.meltedWeightGrams || !r.purityPercent)
+  const canSubmit = !hasUnresolvedPrice && !hasIncompleteRow
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
+    if (!canSubmit) {
+      setError('Every item needs a weight, a purity, and a price on file before this result can be recorded.')
+      return
+    }
     setSubmitting(true)
     try {
       await createRefineryResult(batchId, {
@@ -152,11 +183,10 @@ function ResultForm({
           mineralTypeId: r.mineralTypeId,
           meltedWeightGrams: r.meltedWeightGrams,
           purityPercent: r.purityPercent,
-          pricePerGramTzs: r.pricePerGramTzs,
         })),
       })
       onRecorded()
-      setRows([blankRow()])
+      setRows(initialRows(receivedMinerals))
       setNotes('')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to record refinery result')
@@ -210,32 +240,35 @@ function ResultForm({
               return (
                 <tr key={row.key} className="odd:bg-surface even:bg-surface-alt">
                   <td className="px-3 py-2">
-                    <select
-                      value={row.mineralTypeId}
-                      onChange={(e) => handleMineralChange(row.key, e.target.value)}
-                      required
-                      className={inputClass}
-                    >
-                      <option value="">Select…</option>
-                      {mineralTypes.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
+                    {row.mineralLocked ? (
+                      <div>
+                        <span className="font-medium text-navy-900">{row.mineralTypeName}</span>
+                        <p className="text-xs text-ink-muted">As received</p>
+                      </div>
+                    ) : (
+                      <select
+                        value={row.mineralTypeId}
+                        onChange={(e) => handleMineralChange(row.key, e.target.value)}
+                        required
+                        className={inputClass}
+                      >
+                        <option value="">Select…</option>
+                        {mineralTypes.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </td>
                   <td className="px-3 py-2">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={row.pricePerGramTzs}
-                      onChange={(e) => updateRow(row.key, { pricePerGramTzs: e.target.value })}
-                      disabled={row.priceLocked}
-                      placeholder={row.mineralTypeId ? 'No price on file' : ''}
-                      required
-                      className={`${inputClass} ${row.priceLocked ? 'cursor-not-allowed text-ink-muted' : ''}`}
-                    />
+                    {!row.mineralTypeId ? (
+                      <span className="text-ink-muted">—</span>
+                    ) : row.priceResolved ? (
+                      <span className="font-medium text-navy-900">{formatTzs(Number(row.pricePerGramTzs))}</span>
+                    ) : (
+                      <span className="text-xs font-medium text-red-600">No price on file</span>
+                    )}
                   </td>
                   <td className="px-3 py-2">
                     <input
@@ -263,7 +296,7 @@ function ResultForm({
                   <td className="px-3 py-2 text-ink-muted">{fine === null ? '—' : fine.toLocaleString()}</td>
                   <td className="px-3 py-2 text-ink-muted">{total === null ? '—' : formatTzs(total)}</td>
                   <td className="px-3 py-2 text-right">
-                    {rows.length > 1 && (
+                    {!row.mineralLocked && (
                       <button
                         type="button"
                         onClick={() => removeRow(row.key)}
@@ -314,13 +347,19 @@ function ResultForm({
         <input id="notes" value={notes} onChange={(e) => setNotes(e.target.value)} className={inputClass} />
       </div>
 
+      {hasUnresolvedPrice && (
+        <p className="mt-4 text-sm font-medium text-red-600">
+          Set a mineral price for the item(s) marked "No price on file" before this result can be recorded.
+        </p>
+      )}
+
       {error && (
         <p role="alert" className="mt-4 text-sm font-medium text-red-600">
           {error}
         </p>
       )}
 
-      <Button type="submit" disabled={submitting} className="mt-5">
+      <Button type="submit" disabled={submitting || !canSubmit} className="mt-5">
         {submitting ? 'Saving…' : 'Record result'}
       </Button>
     </form>
@@ -473,7 +512,14 @@ export function RefineryBatchDetail() {
 
       {batch.status !== 'agreed' &&
         ((user?.roles ?? []).includes('Refinery Results') && user?.refineryId === batch.refineryId ? (
-          <ResultForm batchId={batch.id} resultCount={batch.results.length} onRecorded={load} />
+          <ResultForm
+            batchId={batch.id}
+            resultCount={batch.results.length}
+            receivedMinerals={Array.from(
+              new Map(batch.permits.map((p) => [p.mineralTypeId, { id: p.mineralTypeId, name: p.mineralTypeName }])).values(),
+            )}
+            onRecorded={load}
+          />
         ) : (
           <p className="rounded-md border border-dashed border-gold-500 bg-gold-100 px-4 py-3 text-sm text-navy-900">
             You don't hold the <strong>Refinery Results</strong> role for this refinery, so results can't be
