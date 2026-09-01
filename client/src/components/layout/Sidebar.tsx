@@ -210,7 +210,7 @@ const PROCESS_ITEMS = {
   goldRegistration: { to: '/processes/permits', label: 'Gold Registration', icon: PermitIcon },
   refineryReceiving: { to: '/processes/refinery-batches', label: 'Refinery Receiving', icon: ReceivingIcon },
   purchaseAgreements: { to: '/processes/agreements', label: 'Purchase Agreements', icon: AgreementIcon },
-  clientRegistration: { to: '/processes/client-registration', label: 'Client Registration', icon: ClipboardIcon },
+  permitTracker: { to: '/permit-tracker', label: 'Permit Tracker', icon: ClipboardIcon },
   lsmConsignments: { to: '/processes/lsm-consignments', label: 'LSM Consignments', icon: ConsignmentIcon },
 }
 
@@ -245,7 +245,7 @@ const FULL_SECTIONS: NavSection[] = [
       PROCESS_ITEMS.goldRegistration,
       PROCESS_ITEMS.refineryReceiving,
       PROCESS_ITEMS.purchaseAgreements,
-      PROCESS_ITEMS.clientRegistration,
+      PROCESS_ITEMS.permitTracker,
       PROCESS_ITEMS.lsmConsignments,
     ],
   },
@@ -262,15 +262,26 @@ const MINING_COMMISSION_SECTIONS: NavSection[] = [
   DASHBOARD_SECTION,
   {
     title: 'Processes',
-    items: [PROCESS_ITEMS.goldRegistration, PROCESS_ITEMS.refineryReceiving, PROCESS_ITEMS.purchaseAgreements],
+    items: [
+      PROCESS_ITEMS.goldRegistration,
+      PROCESS_ITEMS.refineryReceiving,
+      PROCESS_ITEMS.purchaseAgreements,
+      PROCESS_ITEMS.permitTracker,
+    ],
   },
 ]
 
-const MARKET_SECTIONS: NavSection[] = [{ title: 'Processes', items: [PROCESS_ITEMS.goldRegistration] }]
+const MARKET_SECTIONS: NavSection[] = [
+  { title: 'Processes', items: [PROCESS_ITEMS.goldRegistration, PROCESS_ITEMS.permitTracker] },
+]
 
-const REFINERY_SECTIONS: NavSection[] = [{ title: 'Processes', items: [PROCESS_ITEMS.refineryReceiving] }]
+const REFINERY_SECTIONS: NavSection[] = [
+  { title: 'Processes', items: [PROCESS_ITEMS.refineryReceiving, PROCESS_ITEMS.permitTracker] },
+]
 
-const LSM_SECTIONS: NavSection[] = [{ title: 'Processes', items: [PROCESS_ITEMS.lsmConsignments] }]
+const LSM_SECTIONS: NavSection[] = [
+  { title: 'Processes', items: [PROCESS_ITEMS.lsmConsignments, PROCESS_ITEMS.permitTracker] },
+]
 
 export function Sidebar() {
   const { user } = useAuth()

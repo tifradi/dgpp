@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { Button } from '../../../components/ui/Button'
 import { PageHeader } from '../../../components/ui/PageHeader'
 import { getTransportationPermits, type TransportationPermit } from '../../../lib/api'
@@ -11,9 +11,11 @@ const STATUS_LABELS: Record<TransportationPermit['status'], string> = {
 }
 
 export function PermitsList() {
+  const location = useLocation()
   const [permits, setPermits] = useState<TransportationPermit[]>([])
   const [error, setError] = useState<string | null>(null)
   const [openPermitId, setOpenPermitId] = useState<string | null>(null)
+  const [warning] = useState<string | null>(() => (location.state as { warning?: string } | null)?.warning ?? null)
 
   function load() {
     getTransportationPermits()
@@ -35,6 +37,11 @@ export function PermitsList() {
         }
       />
 
+      {warning && (
+        <p className="mb-4 rounded-md border border-dashed border-gold-500 bg-gold-100 px-4 py-3 text-sm text-navy-900">
+          {warning}
+        </p>
+      )}
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">

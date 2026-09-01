@@ -10,9 +10,11 @@ import {
   getRefineries,
   getRegions,
   getSellers,
+  uploadPermitDocument,
   type MineralMarket,
   type MineralType,
   type PermitDestinationType,
+  type PermitDocumentType,
   type Refinery,
   type Region,
   type Seller,
@@ -22,13 +24,30 @@ const inputClass =
   'mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 text-sm outline-none focus:border-navy-700'
 const labelClass = 'text-sm font-medium text-ink'
 
+const DOCUMENT_TYPE_LABELS: Record<PermitDocumentType, string> = {
+  permit: 'Permit',
+  receipt: 'Receipt',
+  other: 'Other',
+}
+
+interface StagedDocument {
+  key: number
+  file: File
+  documentType: PermitDocumentType
+  description: string
+}
+
+let nextDocKey = 1
+
 export function PermitNew() {
   const { user } = useAuth()
   const isMarketRegistrar = (user?.roles ?? []).includes('Market Registrar')
   const isLsmOfficer = (user?.roles ?? []).includes('LSM Officer')
-  const canRegister = isMarketRegistrar || isLsmOfficer
+  const isRefineryRegistrar = (user?.roles ?? []).includes('Refinery Registrar')
+  const canRegister = isMarketRegistrar || isLsmOfficer || isRefineryRegistrar
   const lockedMarketId = isMarketRegistrar ? (user?.mineralMarketId ?? '') : ''
   const lockedSellerId = isLsmOfficer ? (user?.lsmSellerId ?? '') : ''
+  const lockedRefineryId = isRefineryRegistrar ? (user?.refineryId ?? '') : ''
 
   const [permitNo, setPermitNo] = useState('')
   const [sellerId, setSellerId] = useState(lockedSellerId)
@@ -41,7 +60,7 @@ export function PermitNew() {
   const [totalValueTzs, setTotalValueTzs] = useState('')
   const [royaltyPaidTzs, setRoyaltyPaidTzs] = useState('')
   const [destinationType, setDestinationType] = useState<PermitDestinationType>('refinery')
-  const [refineryId, setRefineryId] = useState('')
+  const [refineryId, setRefineryId] = useState(lockedRefineryId)
   const [destinationSellerId, setDestinationSellerId] = useState('')
   const [route, setRoute] = useState('')
   const [validityDays, setValidityDays] = useState('7')
@@ -56,6 +75,11 @@ export function PermitNew() {
   const [cifPaidTzs, setCifPaidTzs] = useState('')
   const [receiptNo, setReceiptNo] = useState('')
   const [mcSealsNo, setMcSealsNo] = useState('')
+
+  const [stagedDocuments, setStagedDocuments] = useState<StagedDocument[]>([])
+  const [pendingFile, setPendingFile] = useState<File | null>(null)
+  const [pendingDocumentType, setPendingDocumentType] = useState<PermitDocumentType>('permit')
+  const [pendingDescription, setPendingDescription] = useState('')
 
   const [sellers, setSellers] = useState<Seller[]>([])
   const [refineries, setRefineries] = useState<Refinery[]>([])
@@ -86,6 +110,21 @@ export function PermitNew() {
 
   const selectedRegion = regions.find((r) => r.id === regionId)
   const selectedSeller = sellers.find((s) => s.id === sellerId)
+
+  function addStagedDocument() {
+    if (!pendingFile) return
+    setStagedDocuments((prev) => [
+      ...prev,
+      { key: nextDocKey++, file: pendingFile, documentType: pendingDocumentType, description: pendingDescription },
+    ])
+    setPendingFile(null)
+    setPendingDocumentType('permit')
+    setPendingDescription('')
+  }
+
+  function removeStagedDocument(key: number) {
+    setStagedDocuments((prev) => prev.filter((d) => d.key !== key))
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -120,7 +159,25 @@ export function PermitNew() {
         receiptNo,
         mcSealsNo,
       })
-      navigate('/processes/permits', { replace: true, state: { createdId: permit.id } })
+
+      let documentUploadFailed = false
+      for (const doc of stagedDocuments) {
+        try {
+          await uploadPermitDocument(permit.id, doc.file, doc.documentType, doc.description)
+        } catch {
+          documentUploadFailed = true
+        }
+      }
+
+      navigate('/processes/permits', {
+        replace: true,
+        state: {
+          createdId: permit.id,
+          ...(documentUploadFailed && {
+            warning: 'The permit was registered, but one or more documents failed to attach. Add them from the permit list.',
+          }),
+        },
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to grant permit')
     } finally {
@@ -147,8 +204,8 @@ export function PermitNew() {
 
       {!canRegister && (
         <div className="mb-6 rounded-md border border-dashed border-gold-500 bg-gold-100 px-4 py-3 text-sm text-navy-900">
-          You don't hold the <strong>Market Registrar</strong> or <strong>LSM Officer</strong> role, so you can
-          review this form but can't register gold or grant a permit.
+          You don't hold the <strong>Market Registrar</strong>, <strong>Refinery Registrar</strong>, or{' '}
+          <strong>LSM Officer</strong> role, so you can review this form but can't register gold or grant a permit.
         </div>
       )}
 
@@ -435,6 +492,7 @@ export function PermitNew() {
                 setRefineryId('')
                 setDestinationSellerId('')
               }}
+              disabled={isRefineryRegistrar}
               className={inputClass}
             >
               <option value="refinery">Refinery</option>
@@ -450,6 +508,7 @@ export function PermitNew() {
                 id="refineryId"
                 value={refineryId}
                 onChange={(e) => setRefineryId(e.target.value)}
+                disabled={isRefineryRegistrar}
                 required
                 className={inputClass}
               >
@@ -549,6 +608,72 @@ export function PermitNew() {
               onChange={(e) => setAuthorizedOfficerName(e.target.value)}
               className={inputClass}
             />
+          </div>
+        </div>
+
+        <div className="mt-6 border-t border-border pt-5">
+          <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-ink-muted">Attach documents</h2>
+          <p className="mb-3 text-xs text-ink-muted">
+            Attach scanned copies (assay certificates, ID, licenses, etc.). You can add more than one.
+          </p>
+
+          {stagedDocuments.length > 0 && (
+            <ul className="mb-4 flex flex-col gap-2">
+              {stagedDocuments.map((doc) => (
+                <li
+                  key={doc.key}
+                  className="flex items-center justify-between rounded-md border border-border bg-surface-alt px-3 py-2 text-sm"
+                >
+                  <div>
+                    <p className="font-medium text-navy-900">
+                      {doc.file.name}{' '}
+                      <span className="rounded-full bg-navy-100 px-2 py-0.5 text-xs font-semibold text-navy-700">
+                        {DOCUMENT_TYPE_LABELS[doc.documentType]}
+                      </span>
+                    </p>
+                    {doc.description && <p className="text-ink-muted">{doc.description}</p>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeStagedDocument(doc.key)}
+                    className="font-semibold text-navy-700 hover:text-gold-600"
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="flex-1">
+              <label className={labelClass}>Document type</label>
+              <select
+                value={pendingDocumentType}
+                onChange={(e) => setPendingDocumentType(e.target.value as PermitDocumentType)}
+                className={inputClass}
+              >
+                <option value="permit">Permit</option>
+                <option value="receipt">Receipt</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div className="flex-1">
+              <label className={labelClass}>Description</label>
+              <input
+                value={pendingDescription}
+                onChange={(e) => setPendingDescription(e.target.value)}
+                placeholder="e.g. Assay certificate"
+                className={inputClass}
+              />
+            </div>
+            <div className="flex-1">
+              <label className={labelClass}>File</label>
+              <input type="file" onChange={(e) => setPendingFile(e.target.files?.[0] ?? null)} className={inputClass} />
+            </div>
+            <Button type="button" variant="ghost" onClick={addStagedDocument} disabled={!pendingFile}>
+              + Add document
+            </Button>
           </div>
         </div>
 

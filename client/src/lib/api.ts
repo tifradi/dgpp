@@ -265,66 +265,8 @@ export function deleteRoleAssignment(id: string) {
   return deleteAuthed<{ ok: true }>(`/api/role-assignments/${id}`)
 }
 
-// --- Processes: client registration ----------------------------------
-
-/** Shared 4-stage payment tracker, used by both Registration and GoldPurchaseAgreement. */
+/** Shared 4-stage payment tracker used by GoldPurchaseAgreement (and, via the Permit Tracker, surfaced as its last 4 stages). */
 export type PaymentStage = 'received' | 'verification' | 'processing_payment' | 'payment_completed'
-
-export type RegistrationStage = PaymentStage
-
-export interface Registration {
-  id: string
-  /** Set only when this record was pushed in from the external gold-registration system. */
-  sourceRef: string | null
-  clientName: string
-  clientContact: string
-  refineryName: string
-  goldWeightGrams: number
-  assayPurityPercent: number
-  assayNotes: string
-  decision: 'agree'
-  signedFormFileName: string | null
-  stage: RegistrationStage
-  paymentAmount: number | null
-  locked: true
-  submittedAt: string
-}
-
-export function getRegistrations() {
-  return getJson<Registration[]>('/api/registrations')
-}
-
-export function getRegistration(id: string) {
-  return getJson<Registration>(`/api/registrations/${id}`)
-}
-
-export interface NewRegistrationInput {
-  clientName: string
-  clientContact: string
-  refineryName: string
-  goldWeightGrams: string
-  assayPurityPercent: string
-  assayNotes: string
-  signedForm: File
-}
-
-export function createRegistration(input: NewRegistrationInput) {
-  const formData = new FormData()
-  formData.set('clientName', input.clientName)
-  formData.set('clientContact', input.clientContact)
-  formData.set('refineryName', input.refineryName)
-  formData.set('goldWeightGrams', input.goldWeightGrams)
-  formData.set('assayPurityPercent', input.assayPurityPercent)
-  formData.set('assayNotes', input.assayNotes)
-  formData.set('decision', 'agree')
-  formData.set('signedForm', input.signedForm)
-  return postFormAuthed<Registration>('/api/registrations', formData)
-}
-
-/** Demo-only: stands in for real staff verification / payment integrations. */
-export function advanceRegistrationStage(id: string) {
-  return postJsonAuthed<Registration>(`/api/registrations/${id}/advance-stage`, {})
-}
 
 // --- Registry: banks -----------------------------------------------
 
@@ -671,6 +613,119 @@ export function receivePermit(id: string) {
   return postJsonAuthed<TransportationPermit>(`/api/transportation-permits/${id}/receive`, {})
 }
 
+export type PermitDocumentType = 'permit' | 'receipt' | 'other'
+
+export interface PermitDocument {
+  id: string
+  documentType: PermitDocumentType
+  description: string | null
+  fileName: string
+  mimeType: string | null
+  uploadedAt: string
+}
+
+export function getPermitDocuments(permitId: string) {
+  return getJson<PermitDocument[]>(`/api/transportation-permits/${permitId}/documents`)
+}
+
+export function uploadPermitDocument(
+  permitId: string,
+  file: File,
+  documentType: PermitDocumentType,
+  description: string,
+) {
+  const formData = new FormData()
+  formData.set('file', file)
+  formData.set('documentType', documentType)
+  if (description.trim()) formData.set('description', description.trim())
+  return postFormAuthed<PermitDocument>(`/api/transportation-permits/${permitId}/documents`, formData)
+}
+
+/**
+ * This app authenticates via a Bearer header, not cookies, so a document
+ * can't just be pointed to with a plain <img>/<iframe> src - fetch it as a
+ * blob with the auth header and hand the caller an object URL to display.
+ */
+export async function fetchPermitDocumentBlob(permitId: string, docId: string): Promise<Blob> {
+  const res = await fetch(`/api/transportation-permits/${permitId}/documents/${docId}`, { headers: authHeaders() })
+  if (!res.ok) {
+    throw new Error('Failed to load document')
+  }
+  return res.blob()
+}
+
+// --- Permit Tracker: a permit's real status, tracked by permit number ---------
+
+export interface PermitTrackerStage {
+  key: string
+  label: string
+  status: 'completed' | 'current' | 'pending' | 'disputed'
+  date: string | null
+  detail: string | null
+}
+
+export interface PermitTrackerResult {
+  permitNo: string
+  sellerName: string
+  mineralTypeName: string
+  netWeightKg: number
+  stages: PermitTrackerStage[]
+}
+
+/** Staff lookup - respects the caller's existing location scoping, same as everywhere else permits are read. */
+export function getPermitTrackerStatus(permitNo: string) {
+  return getJson<PermitTrackerResult>(`/api/permit-tracker/${encodeURIComponent(permitNo)}`)
+}
+
+// --- Permit Tracker: seller self-service (license number + OTP, no staff session) ---
+
+export interface SellerOtpChallenge {
+  sessionId: string
+  maskedPhone: string
+}
+
+export function sellerTrackLogin(licenseNo: string) {
+  return postJson<SellerOtpChallenge>('/api/permit-tracker/seller/login', { licenseNo })
+}
+
+export function sellerTrackVerify(sessionId: string, code: string) {
+  return postJson<{ token: string; sellerName: string }>('/api/permit-tracker/seller/verify', { sessionId, code })
+}
+
+export interface SellerPermitSummary {
+  permitNo: string
+  mineralTypeName: string
+  netWeightKg: number
+  status: 'in_transit' | 'received'
+  destinationName: string
+}
+
+/**
+ * These take the seller's own short-lived token explicitly, rather than
+ * through the staff authHeaders() helper - the public tracking page never
+ * has (or should have) a staff session.
+ */
+export async function getSellerPermits(token: string): Promise<SellerPermitSummary[]> {
+  const res = await fetchWithTimeout('/api/permit-tracker/seller/permits', {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!res.ok) {
+    throw new Error('Failed to load permits')
+  }
+  return res.json()
+}
+
+export async function getSellerPermitStatus(token: string, permitNo: string): Promise<PermitTrackerResult> {
+  const res = await fetchWithTimeout(`/api/permit-tracker/seller/${encodeURIComponent(permitNo)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.message ?? 'Permit not found')
+  }
+  return data
+}
+
 // --- Registry: mineral types & markets ----------------------------------
 
 export interface MineralType {
@@ -755,6 +810,12 @@ export interface RefineryBatch {
   goldType: string | null
   receivedWeightGrams: number
   receivedAt: string
+  /** Null for batches recorded before the receipt-header fields were added. */
+  reference: string | null
+  receivedTime: string | null
+  broughtByName: string | null
+  witnessName: string | null
+  refineryRepresentativeName: string | null
   status: 'received' | 'agreed' | 'disputed'
   permitCount: number
   createdAt: string
@@ -798,6 +859,9 @@ export interface RefineryBatchDetail extends RefineryBatch {
     netWeightKg: number
     mineralTypeId: string
     mineralTypeName: string
+    /** Null for permits consolidated before witnessed weights were captured. */
+    witnessedGrossWeightGrams: number | null
+    witnessedNetWeightGrams: number | null
   }[]
   results: RefineryResult[]
 }
@@ -810,14 +874,23 @@ export function getRefineryBatch(id: string) {
   return getJson<RefineryBatchDetail>(`/api/refinery-batches/${id}`)
 }
 
+export interface NewRefineryBatchItemInput {
+  permitId: string
+  witnessedGrossWeightGrams: string
+  witnessedNetWeightGrams: string
+}
+
 export function createRefineryBatch(input: {
   batchRef: string
+  reference: string
   refineryId: string
   sellerId: string
-  goldType: string
-  receivedWeightGrams: string
   receivedAt: string
-  permitIds: string[]
+  receivedTime: string
+  broughtByName: string
+  witnessName: string
+  refineryRepresentativeName: string
+  items: NewRefineryBatchItemInput[]
 }) {
   return postJsonAuthed<RefineryBatch>('/api/refinery-batches', input)
 }

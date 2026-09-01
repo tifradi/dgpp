@@ -4,18 +4,23 @@ import { Drawer } from '../../../components/ui/Drawer'
 import { useAuth } from '../../../context/AuthContext'
 import {
   getMineralTypes,
+  getPermitDocuments,
   getRefineries,
   getRegions,
   getSellers,
   getTransportationPermit,
   updateTransportationPermit,
+  uploadPermitDocument,
   type MineralType,
   type PermitDestinationType,
+  type PermitDocument,
+  type PermitDocumentType,
   type Refinery,
   type Region,
   type Seller,
   type TransportationPermit,
 } from '../../../lib/api'
+import { PermitDocumentViewer } from './PermitDocumentViewer'
 
 const inputClass =
   'mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 text-sm outline-none focus:border-navy-700'
@@ -24,6 +29,114 @@ const labelClass = 'text-sm font-medium text-ink'
 function formatTzs(amount: number | null): string {
   if (amount === null) return '—'
   return `TZS ${new Intl.NumberFormat('en-TZ', { maximumFractionDigits: 0 }).format(amount)}`
+}
+
+const DOCUMENT_TYPE_LABELS: Record<PermitDocumentType, string> = {
+  permit: 'Permit',
+  receipt: 'Receipt',
+  other: 'Other',
+}
+
+function DocumentsSection({ permitId }: { permitId: string }) {
+  const [documents, setDocuments] = useState<PermitDocument[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [file, setFile] = useState<File | null>(null)
+  const [documentType, setDocumentType] = useState<PermitDocumentType>('permit')
+  const [description, setDescription] = useState('')
+  const [uploading, setUploading] = useState(false)
+  const [viewing, setViewing] = useState<PermitDocument | null>(null)
+
+  function load() {
+    getPermitDocuments(permitId)
+      .then(setDocuments)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load documents'))
+  }
+
+  useEffect(load, [permitId])
+
+  async function handleUpload(e: FormEvent) {
+    e.preventDefault()
+    if (!file) return
+    setError(null)
+    setUploading(true)
+    try {
+      await uploadPermitDocument(permitId, file, documentType, description)
+      setFile(null)
+      setDescription('')
+      load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to upload document')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  return (
+    <div className="mt-6 border-t border-border pt-5">
+      <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-ink-muted">Attach documents</h3>
+
+      {documents.length === 0 ? (
+        <p className="mb-4 text-sm text-ink-muted">No documents attached yet.</p>
+      ) : (
+        <ul className="mb-4 flex flex-col gap-2">
+          {documents.map((doc) => (
+            <li
+              key={doc.id}
+              className="flex items-center justify-between rounded-md border border-border bg-surface-alt px-3 py-2 text-sm"
+            >
+              <div>
+                <p className="font-medium text-navy-900">
+                  {doc.fileName}{' '}
+                  <span className="rounded-full bg-navy-100 px-2 py-0.5 text-xs font-semibold text-navy-700">
+                    {DOCUMENT_TYPE_LABELS[doc.documentType]}
+                  </span>
+                </p>
+                {doc.description && <p className="text-ink-muted">{doc.description}</p>}
+              </div>
+              <button type="button" onClick={() => setViewing(doc)} className="font-semibold text-navy-700 hover:text-gold-600">
+                View
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <form onSubmit={handleUpload} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <div className="flex-1">
+          <label className={labelClass}>Document type</label>
+          <select
+            value={documentType}
+            onChange={(e) => setDocumentType(e.target.value as PermitDocumentType)}
+            className={inputClass}
+          >
+            <option value="permit">Permit</option>
+            <option value="receipt">Receipt</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div className="flex-1">
+          <label className={labelClass}>Description</label>
+          <input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="e.g. Assay certificate"
+            className={inputClass}
+          />
+        </div>
+        <div className="flex-1">
+          <label className={labelClass}>File</label>
+          <input type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className={inputClass} />
+        </div>
+        <Button type="submit" disabled={uploading || !file}>
+          {uploading ? 'Uploading…' : 'Attach'}
+        </Button>
+      </form>
+
+      {error && <p className="mt-3 text-sm font-medium text-red-600">{error}</p>}
+
+      <PermitDocumentViewer permitId={permitId} document={viewing} onClose={() => setViewing(null)} />
+    </div>
+  )
 }
 
 function DetailView({ permit, canEdit, onEdit }: { permit: TransportationPermit; canEdit: boolean; onEdit: () => void }) {
@@ -102,6 +215,8 @@ function DetailView({ permit, canEdit, onEdit }: { permit: TransportationPermit;
         <dt className="text-ink-muted">Authorized officer</dt>
         <dd className="text-right font-medium text-navy-900">{permit.authorizedOfficerName ?? '—'}</dd>
       </dl>
+
+      <DocumentsSection permitId={permit.id} />
     </div>
   )
 }

@@ -1,7 +1,14 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { Router, type Request, type Response } from 'express'
+import multer from 'multer'
 import { nextId } from '../lib/db.js'
 import { db } from '../lib/knex.js'
 import { hasGlobalAccess, isRefineryScoped } from '../lib/scope.js'
+
+const uploadsDir = path.join(process.cwd(), 'uploads')
+fs.mkdirSync(uploadsDir, { recursive: true })
+const upload = multer({ dest: uploadsDir, limits: { fileSize: 10 * 1024 * 1024 } })
 
 const router = Router()
 
@@ -13,7 +20,61 @@ function isLsmScoped(req: Request): boolean {
   return !hasGlobalAccess(req.user) && (req.user?.roles ?? []).includes('LSM Officer')
 }
 
-interface PermitRow {
+/**
+ * Scoping for Refinery Registrar - gold registered directly at a refinery.
+ * Deliberately separate from the shared isRefineryScoped (Refinery
+ * Receiving/Results, also used by refineryBatches.ts): this role only ever
+ * needs permit-level visibility into its own refinery, not batch data.
+ */
+function isRefineryRegistrarScoped(req: Request): boolean {
+  return !hasGlobalAccess(req.user) && (req.user?.roles ?? []).includes('Refinery Registrar')
+}
+
+/**
+ * Whether the given permit falls outside req.user's location scope - the
+ * shared 404 condition for every permit-scoped route. Fails closed: a user
+ * holding none of the recognized roles (global, market, LSM, refinery,
+ * refinery registrar) - e.g. an account with no role assigned yet - sees
+ * nothing, rather than silently falling through to unfiltered access.
+ */
+export function permitOutOfScope(
+  req: Request,
+  permit: { mineral_market_id: string | null; seller_id: string; refinery_id: string | null },
+): boolean {
+  if (hasGlobalAccess(req.user)) return false
+  if (isMarketScoped(req)) return permit.mineral_market_id !== req.user!.mineralMarketId
+  if (isLsmScoped(req)) return permit.seller_id !== req.user!.lsmSellerId
+  if (isRefineryScoped(req)) return permit.refinery_id !== req.user!.refineryId
+  if (isRefineryRegistrarScoped(req)) return permit.refinery_id !== req.user!.refineryId
+  return true
+}
+
+const PERMIT_DOCUMENT_TYPES = ['permit', 'receipt', 'other'] as const
+type PermitDocumentType = (typeof PERMIT_DOCUMENT_TYPES)[number]
+
+interface PermitDocumentRow {
+  id: string
+  permit_id: string
+  document_type: string
+  description: string | null
+  file_name: string
+  stored_name: string
+  mime_type: string | null
+  uploaded_at: Date
+}
+
+function toPermitDocument(row: PermitDocumentRow) {
+  return {
+    id: row.id,
+    documentType: row.document_type,
+    description: row.description,
+    fileName: row.file_name,
+    mimeType: row.mime_type,
+    uploadedAt: row.uploaded_at,
+  }
+}
+
+export interface PermitRow {
   id: string
   permit_no: string
   seller_id: string
@@ -57,7 +118,7 @@ interface PermitRow {
   created_at: Date
 }
 
-function permitsQuery() {
+export function permitsQuery() {
   return db<PermitRow>('transportation_permits as p')
     .join('sellers as s', 'p.seller_id', 's.id')
     .join('mineral_types as mt', 'p.mineral_type_id', 'mt.id')
@@ -80,7 +141,7 @@ function permitsQuery() {
     )
 }
 
-function toPermit(row: PermitRow) {
+export function toPermit(row: PermitRow) {
   return {
     id: row.id,
     permitNo: row.permit_no,
@@ -316,14 +377,22 @@ router.get('/', async (req, res) => {
   if (typeof req.query.destinationSellerId === 'string' && req.query.destinationSellerId) {
     query = query.where('p.destination_seller_id', req.query.destinationSellerId)
   }
-  if (isMarketScoped(req)) {
-    query = query.where('p.mineral_market_id', req.user!.mineralMarketId)
-  }
-  if (isLsmScoped(req)) {
-    query = query.where('p.seller_id', req.user!.lsmSellerId)
-  }
-  if (isRefineryScoped(req)) {
-    query = query.where('p.refinery_id', req.user!.refineryId)
+  if (!hasGlobalAccess(req.user)) {
+    if (isMarketScoped(req)) {
+      query = query.where('p.mineral_market_id', req.user!.mineralMarketId)
+    } else if (isLsmScoped(req)) {
+      query = query.where('p.seller_id', req.user!.lsmSellerId)
+    } else if (isRefineryScoped(req)) {
+      query = query.where('p.refinery_id', req.user!.refineryId)
+    } else if (isRefineryRegistrarScoped(req)) {
+      query = query.where('p.refinery_id', req.user!.refineryId)
+    } else {
+      // No recognized role at all (e.g. a brand-new account with nothing
+      // assigned yet) - fail closed instead of falling through to every
+      // permit in the system.
+      res.json([])
+      return
+    }
   }
   const permits = await query.orderBy('p.created_at', 'desc')
   res.json(permits.map(toPermit))
@@ -331,24 +400,83 @@ router.get('/', async (req, res) => {
 
 router.get('/:id', async (req, res) => {
   const row = await permitsQuery().where('p.id', req.params.id).first()
-  if (
-    !row ||
-    (isMarketScoped(req) && row.mineral_market_id !== req.user!.mineralMarketId) ||
-    (isLsmScoped(req) && row.seller_id !== req.user!.lsmSellerId) ||
-    (isRefineryScoped(req) && row.refinery_id !== req.user!.refineryId)
-  ) {
+  if (!row || permitOutOfScope(req, row)) {
     res.status(404).json({ message: 'Permit not found' })
     return
   }
   res.json(toPermit(row))
 })
 
+router.get('/:id/documents', async (req, res) => {
+  const permit = await db('transportation_permits').where({ id: req.params.id }).first()
+  if (!permit || permitOutOfScope(req, permit)) {
+    res.status(404).json({ message: 'Permit not found' })
+    return
+  }
+  const documents = await db<PermitDocumentRow>('permit_documents')
+    .where({ permit_id: req.params.id })
+    .orderBy('uploaded_at', 'desc')
+  res.json(documents.map(toPermitDocument))
+})
+
+router.post('/:id/documents', upload.single('file'), async (req, res) => {
+  const permit = await db('transportation_permits').where({ id: req.params.id }).first()
+  if (!permit || permitOutOfScope(req, permit)) {
+    res.status(404).json({ message: 'Permit not found' })
+    return
+  }
+  if (!req.file) {
+    res.status(400).json({ message: 'A file is required' })
+    return
+  }
+  const documentType = req.body?.documentType
+  if (typeof documentType !== 'string' || !PERMIT_DOCUMENT_TYPES.includes(documentType as PermitDocumentType)) {
+    res.status(400).json({ message: `Document type must be one of: ${PERMIT_DOCUMENT_TYPES.join(', ')}` })
+    return
+  }
+
+  const description = typeof req.body?.description === 'string' ? req.body.description.trim() : ''
+  const row: PermitDocumentRow = {
+    id: nextId(),
+    permit_id: req.params.id,
+    document_type: documentType,
+    description: description || null,
+    file_name: req.file.originalname,
+    stored_name: req.file.filename,
+    mime_type: req.file.mimetype || null,
+    uploaded_at: new Date(),
+  }
+  await db('permit_documents').insert(row)
+  res.status(201).json(toPermitDocument(row))
+})
+
+router.get('/:id/documents/:docId', async (req, res) => {
+  const permit = await db('transportation_permits').where({ id: req.params.id }).first()
+  if (!permit || permitOutOfScope(req, permit)) {
+    res.status(404).json({ message: 'Permit not found' })
+    return
+  }
+  const doc = await db<PermitDocumentRow>('permit_documents')
+    .where({ id: req.params.docId, permit_id: req.params.id })
+    .first()
+  if (!doc) {
+    res.status(404).json({ message: 'Document not found' })
+    return
+  }
+  res.setHeader('Content-Disposition', `inline; filename="${doc.file_name.replace(/"/g, '')}"`)
+  res.type(doc.mime_type || 'application/octet-stream')
+  res.sendFile(path.join(uploadsDir, doc.stored_name))
+})
+
 router.post('/', async (req, res) => {
   const roles = req.user?.roles ?? []
   const isMarketRegistrar = roles.includes('Market Registrar')
   const isLsmOfficer = roles.includes('LSM Officer')
-  if (!isMarketRegistrar && !isLsmOfficer) {
-    res.status(403).json({ message: 'Only Market Registrar or LSM Officer staff can register gold and grant a permit' })
+  const isRefineryRegistrar = isRefineryRegistrarScoped(req)
+  if (!isMarketRegistrar && !isLsmOfficer && !isRefineryRegistrar) {
+    res.status(403).json({
+      message: 'Only Market Registrar, Refinery Registrar, or LSM Officer staff can register gold and grant a permit',
+    })
     return
   }
   if (isMarketRegistrar && !req.user?.mineralMarketId) {
@@ -357,6 +485,10 @@ router.post('/', async (req, res) => {
   }
   if (isLsmOfficer && !req.user?.lsmSellerId) {
     res.status(400).json({ message: 'Your account has no LSM seller assigned - contact an administrator' })
+    return
+  }
+  if (isRefineryRegistrar && !req.user?.refineryId) {
+    res.status(400).json({ message: 'Your account has no refinery assigned - contact an administrator' })
     return
   }
 
@@ -368,7 +500,17 @@ router.post('/', async (req, res) => {
     return
   }
 
-  const validated = await validatePermitFields(req.body ?? {}, res)
+  // A Refinery Registrar's gold is already at their refinery - the
+  // destination is forced server-side to their own station rather than
+  // trusting whatever the client sent, same principle as mineral_market_id
+  // below being derived from the account, not client input.
+  const body = { ...(req.body ?? {}) }
+  if (isRefineryRegistrar) {
+    body.destinationType = 'refinery'
+    body.refineryId = req.user!.refineryId
+  }
+
+  const validated = await validatePermitFields(body, res)
   if (!validated) return
 
   // An LSM Officer grants a permit for their own seller and doesn't

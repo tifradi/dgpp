@@ -56,6 +56,10 @@ function toConsignment(row: ConsignmentRow) {
 }
 
 router.get('/', async (req, res) => {
+  if (!hasGlobalAccess(req.user) && !isLsmScoped(req)) {
+    res.json([])
+    return
+  }
   let query = consignmentsQuery()
   if (isLsmScoped(req)) {
     query = query.where('c.seller_id', req.user!.lsmSellerId)

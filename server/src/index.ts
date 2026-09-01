@@ -16,17 +16,15 @@ import mineralMarketsRouter from './routes/mineralMarkets.js'
 import mineralPricesRouter from './routes/mineralPrices.js'
 import mineralTypesRouter from './routes/mineralTypes.js'
 import miningLicensesRouter from './routes/miningLicenses.js'
+import permitTrackerRouter from './routes/permitTracker.js'
 import refineriesRouter from './routes/refineries.js'
 import refineryBatchesRouter from './routes/refineryBatches.js'
-import registrationIngestRouter from './routes/registrationIngest.js'
-import registrationsRouter from './routes/registrations.js'
 import regionsRouter from './routes/regions.js'
 import roleAssignmentsRouter from './routes/roleAssignments.js'
 import rolesRouter from './routes/roles.js'
 import sellersRouter from './routes/sellers.js'
 import transportationPermitsRouter from './routes/transportationPermits.js'
 import usersRouter from './routes/users.js'
-import { requireApiKey } from './middleware/requireApiKey.js'
 import { requireAuth } from './middleware/requireAuth.js'
 import { requireRole } from './middleware/requireRole.js'
 
@@ -46,12 +44,7 @@ app.use('/api/exchange-rates', requireAuth, exchangeRatesRouter)
 app.use('/api/users', requireAuth, requireRole('Administrator'), usersRouter)
 app.use('/api/roles', requireAuth, requireRole('Administrator'), rolesRouter)
 app.use('/api/role-assignments', requireAuth, requireRole('Administrator'), roleAssignmentsRouter)
-app.use('/api/registrations', requireAuth, registrationsRouter)
-app.use(
-  '/api/integrations/gold-registrations',
-  requireApiKey('GOLD_REGISTRATION_API_KEY'),
-  registrationIngestRouter,
-)
+app.use('/api/permit-tracker', permitTrackerRouter)
 app.use('/api/sellers', requireAuth, sellersRouter)
 app.use('/api/banks', requireAuth, banksRouter)
 app.use('/api/regions', requireAuth, regionsRouter)

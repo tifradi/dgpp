@@ -46,12 +46,20 @@ export function RefineryBatchDrawer({ batchId, onClose }: { batchId: string | nu
           <div>
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-ink-muted">Receiving</h3>
             <dl className="grid grid-cols-2 gap-y-3 text-sm">
-              <dt className="text-ink-muted">Gold type</dt>
-              <dd className="text-right font-medium text-navy-900">{batch.goldType ?? '—'}</dd>
+              <dt className="text-ink-muted">Reference</dt>
+              <dd className="text-right font-medium text-navy-900">{batch.reference ?? '—'}</dd>
               <dt className="text-ink-muted">Received weight</dt>
               <dd className="text-right font-medium text-navy-900">{batch.receivedWeightGrams.toLocaleString()} g</dd>
               <dt className="text-ink-muted">Received date</dt>
               <dd className="text-right font-medium text-navy-900">{batch.receivedAt}</dd>
+              <dt className="text-ink-muted">Received time</dt>
+              <dd className="text-right font-medium text-navy-900">{batch.receivedTime ?? '—'}</dd>
+              <dt className="text-ink-muted">Brought by</dt>
+              <dd className="text-right font-medium text-navy-900">{batch.broughtByName ?? '—'}</dd>
+              <dt className="text-ink-muted">Witnessed by (Mining Commissioner)</dt>
+              <dd className="text-right font-medium text-navy-900">{batch.witnessName ?? '—'}</dd>
+              <dt className="text-ink-muted">Refinery representative</dt>
+              <dd className="text-right font-medium text-navy-900">{batch.refineryRepresentativeName ?? '—'}</dd>
             </dl>
           </div>
 
@@ -61,10 +69,17 @@ export function RefineryBatchDrawer({ batchId, onClose }: { batchId: string | nu
             </h3>
             <ul className="flex flex-col gap-2 text-sm">
               {batch.permits.map((p) => (
-                <li key={p.id} className="flex items-center justify-between">
+                <li key={p.id} className="flex items-center justify-between gap-3">
                   <span className="font-medium text-navy-900">{p.permitNo}</span>
-                  <span className="text-ink-muted">
-                    {p.holderName} &middot; {p.netWeightKg} kg
+                  <span className="text-right text-ink-muted">
+                    {p.mineralTypeName} &middot; {p.netWeightKg} kg before
+                    {p.witnessedGrossWeightGrams !== null && p.witnessedNetWeightGrams !== null && (
+                      <>
+                        {' '}
+                        &middot; witnessed {p.witnessedGrossWeightGrams.toLocaleString()} g gross /{' '}
+                        {p.witnessedNetWeightGrams.toLocaleString()} g net
+                      </>
+                    )}
                   </span>
                 </li>
               ))}

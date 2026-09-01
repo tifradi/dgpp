@@ -17,9 +17,8 @@ import { MineralPricesList } from './pages/mineralPrices/MineralPricesList'
 import { MineralMarketsList } from './pages/minerals/MineralMarketsList'
 import { MineralTypesList } from './pages/minerals/MineralTypesList'
 import { MiningLicensesList } from './pages/minerals/MiningLicensesList'
-import { ClientRegistrationDetail } from './pages/processes/ClientRegistrationDetail'
-import { ClientRegistrationList } from './pages/processes/ClientRegistrationList'
-import { ClientRegistrationNew } from './pages/processes/ClientRegistrationNew'
+import { PermitTracker } from './pages/permitTracker/PermitTracker'
+import { SellerTrack } from './pages/permitTracker/SellerTrack'
 import { AgreementDetail } from './pages/processes/agreements/AgreementDetail'
 import { AgreementNew } from './pages/processes/agreements/AgreementNew'
 import { AgreementsList } from './pages/processes/agreements/AgreementsList'
@@ -48,6 +47,7 @@ function App() {
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/track" element={<SellerTrack />} />
           <Route
             element={
               <ProtectedRoute>
@@ -72,9 +72,7 @@ function App() {
             <Route path="/custodians/countries" element={<CountriesList />} />
             <Route path="/custodians/institutions" element={<InstitutionsList />} />
             <Route path="/gold-holdings" element={<GoldHoldingsList />} />
-            <Route path="/processes/client-registration" element={<ClientRegistrationList />} />
-            <Route path="/processes/client-registration/new" element={<ClientRegistrationNew />} />
-            <Route path="/processes/client-registration/:id" element={<ClientRegistrationDetail />} />
+            <Route path="/permit-tracker" element={<PermitTracker />} />
             <Route path="/processes/permits" element={<PermitsList />} />
             <Route path="/processes/permits/new" element={<PermitNew />} />
             <Route path="/mineral-types" element={<MineralTypesList />} />

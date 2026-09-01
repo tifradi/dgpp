@@ -8,11 +8,9 @@ import {
   getGoldPurchaseAgreements,
   getIndicators,
   getMineralPrices,
-  getRegistrations,
   type GoldPurchaseAgreement,
   type Indicator,
   type MineralPrice,
-  type Registration,
 } from '../lib/api'
 
 const DEFAULT_INDICATORS: Indicator[] = [
@@ -31,13 +29,11 @@ export function Dashboard() {
   const navigate = useNavigate()
   const [indicators, setIndicators] = useState<Indicator[]>(DEFAULT_INDICATORS)
   const [agreements, setAgreements] = useState<GoldPurchaseAgreement[]>([])
-  const [registrations, setRegistrations] = useState<Registration[]>([])
   const [mineralPrices, setMineralPrices] = useState<MineralPrice[]>([])
 
   useEffect(() => {
     getIndicators().then(setIndicators).catch(() => {})
     getGoldPurchaseAgreements().then(setAgreements).catch(() => {})
-    getRegistrations().then(setRegistrations).catch(() => {})
     getMineralPrices().then(setMineralPrices).catch(() => {})
   }, [])
 
@@ -53,8 +49,6 @@ export function Dashboard() {
   }
   const latestPrices = Array.from(latestPriceByMineral.values())
 
-  const pending = registrations.filter((r) => r.stage !== 'payment_completed').length
-
   return (
     <>
       <PageHeader
@@ -62,26 +56,12 @@ export function Dashboard() {
         description="Overview of gold purchase submissions and market indicators."
       />
 
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mb-8">
         <Link
-          to="/processes/client-registration"
-          className="rounded-md border border-border bg-surface p-5 shadow-sm hover:shadow-md"
+          to="/permit-tracker"
+          className="inline-flex items-center justify-center rounded-md border border-dashed border-gold-500 bg-gold-100 px-5 py-4 text-sm font-semibold text-gold-600 hover:bg-gold-100/70"
         >
-          <p className="text-2xl font-bold text-navy-900">{registrations.length}</p>
-          <p className="text-sm text-ink-muted">Total submissions</p>
-        </Link>
-        <Link
-          to="/processes/client-registration"
-          className="rounded-md border border-border bg-surface p-5 shadow-sm hover:shadow-md"
-        >
-          <p className="text-2xl font-bold text-gold-600">{pending}</p>
-          <p className="text-sm text-ink-muted">In progress</p>
-        </Link>
-        <Link
-          to="/processes/client-registration/new"
-          className="flex items-center justify-center rounded-md border border-dashed border-gold-500 bg-gold-100 p-5 text-sm font-semibold text-gold-600 hover:bg-gold-100/70"
-        >
-          + New client registration
+          Track a permit &rarr;
         </Link>
       </div>
 

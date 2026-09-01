@@ -1,9 +1,21 @@
-import { Router } from 'express'
+import { Router, type Request } from 'express'
 import { nextId } from '../lib/db.js'
 import { db } from '../lib/knex.js'
-import { isRefineryScoped } from '../lib/scope.js'
+import { hasGlobalAccess, isRefineryScoped } from '../lib/scope.js'
 
 const router = Router()
+
+/**
+ * Whether the given batch falls outside req.user's location scope. Fails
+ * closed: a user holding neither a global role nor Refinery
+ * Receiving/Results - e.g. an account with no role assigned yet - sees
+ * nothing, rather than falling through to unfiltered access.
+ */
+function batchOutOfScope(req: Request, batch: { refinery_id: string }): boolean {
+  if (hasGlobalAccess(req.user)) return false
+  if (isRefineryScoped(req)) return batch.refinery_id !== req.user!.refineryId
+  return true
+}
 
 interface BatchRow {
   id: string
@@ -16,6 +28,11 @@ interface BatchRow {
   gold_type: string | null
   received_weight_grams: string
   received_at: string
+  reference: string | null
+  received_time: string | null
+  brought_by_name: string | null
+  witness_name: string | null
+  refinery_representative_name: string | null
   status: string
   created_at: Date
 }
@@ -27,6 +44,8 @@ interface PermitSummaryRow {
   net_weight_kg: string
   mineral_type_id: string
   mineral_type_name: string
+  witnessed_gross_weight_grams: string | null
+  witnessed_net_weight_grams: string | null
 }
 
 interface ResultRow {
@@ -105,6 +124,11 @@ function toBatch(row: BatchRow, permitCount: number) {
     goldType: row.gold_type,
     receivedWeightGrams: Number(row.received_weight_grams),
     receivedAt: row.received_at,
+    reference: row.reference,
+    receivedTime: row.received_time,
+    broughtByName: row.brought_by_name,
+    witnessName: row.witness_name,
+    refineryRepresentativeName: row.refinery_representative_name,
     status: row.status,
     permitCount,
     createdAt: row.created_at,
@@ -128,6 +152,10 @@ function toResult(row: ResultRow) {
 }
 
 router.get('/', async (req, res) => {
+  if (!hasGlobalAccess(req.user) && !isRefineryScoped(req)) {
+    res.json([])
+    return
+  }
   let query = batchesQuery()
   if (isRefineryScoped(req)) {
     query = query.where('b.refinery_id', req.user!.refineryId)
@@ -149,7 +177,7 @@ router.get('/', async (req, res) => {
 
 router.get('/:id', async (req, res) => {
   const batchRow = await batchesQuery().where('b.id', req.params.id).first()
-  if (!batchRow || (isRefineryScoped(req) && batchRow.refinery_id !== req.user!.refineryId)) {
+  if (!batchRow || batchOutOfScope(req, batchRow)) {
     res.status(404).json({ message: 'Refinery batch not found' })
     return
   }
@@ -157,7 +185,16 @@ router.get('/:id', async (req, res) => {
     .join('transportation_permits as p', 'rbp.permit_id', 'p.id')
     .join('mineral_types as mt', 'p.mineral_type_id', 'mt.id')
     .where('rbp.batch_id', req.params.id)
-    .select('p.id', 'p.permit_no', 'p.holder_name', 'p.net_weight_kg', 'p.mineral_type_id', 'mt.name as mineral_type_name')
+    .select(
+      'p.id',
+      'p.permit_no',
+      'p.holder_name',
+      'p.net_weight_kg',
+      'p.mineral_type_id',
+      'mt.name as mineral_type_name',
+      'rbp.witnessed_gross_weight_grams',
+      'rbp.witnessed_net_weight_grams',
+    )
   const results = await db<ResultRow>('refinery_results')
     .where({ batch_id: req.params.id })
     .orderBy('created_at', 'desc')
@@ -185,6 +222,8 @@ router.get('/:id', async (req, res) => {
       netWeightKg: Number(p.net_weight_kg),
       mineralTypeId: p.mineral_type_id,
       mineralTypeName: p.mineral_type_name,
+      witnessedGrossWeightGrams: p.witnessed_gross_weight_grams === null ? null : Number(p.witnessed_gross_weight_grams),
+      witnessedNetWeightGrams: p.witnessed_net_weight_grams === null ? null : Number(p.witnessed_net_weight_grams),
     })),
     results: results.map((r) => {
       const agreementId = agreementByResult.get(r.id) ?? null
@@ -199,11 +238,32 @@ router.get('/:id', async (req, res) => {
   })
 })
 
+interface ItemInput {
+  permitId: string
+  witnessedGrossWeightGrams: number
+  witnessedNetWeightGrams: number
+}
+
 router.post('/', async (req, res) => {
-  const { batchRef, refineryId, sellerId, goldType, receivedWeightGrams, receivedAt, permitIds } = req.body ?? {}
+  const {
+    batchRef,
+    reference,
+    refineryId,
+    sellerId,
+    receivedAt,
+    receivedTime,
+    broughtByName,
+    witnessName,
+    refineryRepresentativeName,
+    items,
+  } = req.body ?? {}
 
   if (typeof batchRef !== 'string' || !batchRef.trim()) {
-    res.status(400).json({ message: 'Batch reference is required' })
+    res.status(400).json({ message: 'Receipt No. is required' })
+    return
+  }
+  if (typeof reference !== 'string' || !reference.trim()) {
+    res.status(400).json({ message: 'Reference is required' })
     return
   }
   if (typeof refineryId !== 'string' || !refineryId.trim()) {
@@ -219,23 +279,59 @@ router.post('/', async (req, res) => {
     return
   }
   if (typeof sellerId !== 'string' || !sellerId.trim()) {
-    res.status(400).json({ message: 'Seller is required' })
-    return
-  }
-  const weight = Number(receivedWeightGrams)
-  if (!Number.isFinite(weight) || weight <= 0) {
-    res.status(400).json({ message: 'Received weight (grams) must be a positive number' })
+    res.status(400).json({ message: 'Received from (seller) is required' })
     return
   }
   if (typeof receivedAt !== 'string' || !receivedAt.trim() || Number.isNaN(Date.parse(receivedAt))) {
     res.status(400).json({ message: 'A valid received date is required' })
     return
   }
-  const permitIdList: string[] = Array.isArray(permitIds) ? permitIds.filter((p) => typeof p === 'string') : []
-  if (permitIdList.length === 0) {
+  if (typeof receivedTime !== 'string' || !receivedTime.trim()) {
+    res.status(400).json({ message: 'Received time is required' })
+    return
+  }
+  if (typeof broughtByName !== 'string' || !broughtByName.trim()) {
+    res.status(400).json({ message: 'Person who brought the items is required' })
+    return
+  }
+  if (typeof witnessName !== 'string' || !witnessName.trim()) {
+    res.status(400).json({ message: 'Mining Commissioner witnessing receipt is required' })
+    return
+  }
+  if (typeof refineryRepresentativeName !== 'string' || !refineryRepresentativeName.trim()) {
+    res.status(400).json({ message: 'Refinery representative is required' })
+    return
+  }
+
+  const rawItems: unknown[] = Array.isArray(items) ? items : []
+  if (rawItems.length === 0) {
     res.status(400).json({ message: 'At least one transportation permit must be consolidated into this batch' })
     return
   }
+  const itemList: ItemInput[] = []
+  for (const raw of rawItems) {
+    const item = raw as Record<string, unknown>
+    if (typeof item.permitId !== 'string' || !item.permitId.trim()) {
+      res.status(400).json({ message: 'Each item requires a permit' })
+      return
+    }
+    const gross = Number(item.witnessedGrossWeightGrams)
+    const net = Number(item.witnessedNetWeightGrams)
+    if (!Number.isFinite(gross) || gross <= 0) {
+      res.status(400).json({ message: 'Witnessed gross weight (grams) must be a positive number for every item' })
+      return
+    }
+    if (!Number.isFinite(net) || net <= 0) {
+      res.status(400).json({ message: 'Witnessed net weight (grams) must be a positive number for every item' })
+      return
+    }
+    if (net > gross) {
+      res.status(400).json({ message: 'Witnessed net weight cannot exceed the witnessed gross weight' })
+      return
+    }
+    itemList.push({ permitId: item.permitId, witnessedGrossWeightGrams: gross, witnessedNetWeightGrams: net })
+  }
+  const permitIdList = itemList.map((i) => i.permitId)
 
   const [refinery, seller, permits] = await Promise.all([
     db('refineries').where({ id: refineryId }).first(),
@@ -277,21 +373,33 @@ router.post('/', async (req, res) => {
     return
   }
 
+  const totalNetWeight = itemList.reduce((sum, i) => sum + i.witnessedNetWeightGrams, 0)
+
   const batchId = nextId()
   await db.transaction(async (trx) => {
     await trx('refinery_batches').insert({
       id: batchId,
       batch_ref: batchRef.trim(),
+      reference: reference.trim(),
       refinery_id: refineryId,
       seller_id: sellerId,
-      gold_type: typeof goldType === 'string' && goldType.trim() ? goldType.trim() : null,
-      received_weight_grams: weight,
+      received_weight_grams: totalNetWeight,
       received_at: receivedAt,
+      received_time: receivedTime.trim(),
+      brought_by_name: broughtByName.trim(),
+      witness_name: witnessName.trim(),
+      refinery_representative_name: refineryRepresentativeName.trim(),
       status: 'received',
       created_at: new Date(),
     })
     await trx('refinery_batch_permits').insert(
-      permitIdList.map((permitId) => ({ id: nextId(), batch_id: batchId, permit_id: permitId })),
+      itemList.map((i) => ({
+        id: nextId(),
+        batch_id: batchId,
+        permit_id: i.permitId,
+        witnessed_gross_weight_grams: i.witnessedGrossWeightGrams,
+        witnessed_net_weight_grams: i.witnessedNetWeightGrams,
+      })),
     )
     await trx('transportation_permits').whereIn('id', permitIdList).update({ status: 'received' })
   })

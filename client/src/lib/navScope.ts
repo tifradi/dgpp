@@ -23,7 +23,10 @@ export type NavTier = 'global' | 'mining-commission' | 'market' | 'refinery' | '
 export function getNavTier(roles: string[]): NavTier {
   if (roles.includes('Mining Commission Officer')) return 'mining-commission'
   if (roles.some((r) => BOT_GLOBAL_ROLES.includes(r))) return 'global'
-  if (roles.includes('Market Registrar')) return 'market'
+  // Refinery Registrar shares the 'market' tier deliberately - same single-page
+  // nav footprint (just /processes/permits) as Market Registrar, just scoped to
+  // a refinery instead of a mineral market server-side.
+  if (roles.includes('Market Registrar') || roles.includes('Refinery Registrar')) return 'market'
   if (roles.includes('Refinery Receiving') || roles.includes('Refinery Results')) return 'refinery'
   if (roles.includes('LSM Officer')) return 'lsm'
   return 'global'
@@ -46,13 +49,20 @@ export function getHomePath(tier: NavTier): string {
 export function getAllowedPrefixes(tier: NavTier): string[] | null {
   switch (tier) {
     case 'market':
-      return ['/processes/permits']
+      return ['/processes/permits', '/permit-tracker']
     case 'refinery':
-      return ['/processes/refinery-batches', '/mineral-prices']
+      return ['/processes/refinery-batches', '/mineral-prices', '/permit-tracker']
     case 'lsm':
-      return ['/processes/lsm-consignments', '/processes/permits']
+      return ['/processes/lsm-consignments', '/processes/permits', '/permit-tracker']
     case 'mining-commission':
-      return ['/', '/processes/permits', '/processes/refinery-batches', '/processes/agreements', '/mineral-prices']
+      return [
+        '/',
+        '/processes/permits',
+        '/processes/refinery-batches',
+        '/processes/agreements',
+        '/mineral-prices',
+        '/permit-tracker',
+      ]
     default:
       return null
   }
