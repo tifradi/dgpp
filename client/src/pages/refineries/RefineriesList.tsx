@@ -1,7 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import { createRefinery, getRefineries, type Refinery } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 const inputClass =
   'mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 text-sm outline-none focus:border-navy-700'
@@ -13,8 +15,14 @@ export function RefineriesList() {
   const [address, setAddress] = useState('')
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  const filteredRefineries = useMemo(
+    () => refineries.filter((r) => matchesSearch(search, r.name, r.address, r.phone, r.email)),
+    [refineries, search],
+  )
 
   function load() {
     getRefineries()
@@ -105,6 +113,10 @@ export function RefineriesList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by name, address, phone, or email…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -116,7 +128,7 @@ export function RefineriesList() {
             </tr>
           </thead>
           <tbody>
-            {refineries.map((r, i) => (
+            {filteredRefineries.map((r, i) => (
               <tr key={r.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{r.name}</td>
                 <td className="px-4 py-3 text-ink-muted">{r.address ?? '—'}</td>
@@ -124,10 +136,10 @@ export function RefineriesList() {
                 <td className="px-4 py-3 text-ink-muted">{r.email ?? '—'}</td>
               </tr>
             ))}
-            {refineries.length === 0 && (
+            {filteredRefineries.length === 0 && (
               <tr>
                 <td colSpan={4} className="px-4 py-6 text-center text-ink-muted">
-                  No refineries registered yet.
+                  {refineries.length === 0 ? 'No refineries registered yet.' : 'No refineries match your search.'}
                 </td>
               </tr>
             )}

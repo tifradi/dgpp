@@ -1,14 +1,22 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import { createRole, getRoles, type Role } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 export function AdminRoles() {
   const [roles, setRoles] = useState<Role[]>([])
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  const filteredRoles = useMemo(
+    () => roles.filter((r) => matchesSearch(search, r.name, r.description)),
+    [roles, search],
+  )
 
   function load() {
     getRoles()
@@ -72,6 +80,10 @@ export function AdminRoles() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by role name or description…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -82,7 +94,7 @@ export function AdminRoles() {
             </tr>
           </thead>
           <tbody>
-            {roles.map((r, i) => (
+            {filteredRoles.map((r, i) => (
               <tr key={r.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{r.name}</td>
                 <td className="px-4 py-3 text-ink-muted">{r.description || '—'}</td>
@@ -91,10 +103,10 @@ export function AdminRoles() {
                 </td>
               </tr>
             ))}
-            {roles.length === 0 && (
+            {filteredRoles.length === 0 && (
               <tr>
                 <td colSpan={3} className="px-4 py-6 text-center text-ink-muted">
-                  No roles yet.
+                  {roles.length === 0 ? 'No roles yet.' : 'No roles match your search.'}
                 </td>
               </tr>
             )}

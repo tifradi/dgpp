@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import {
   activateMiningLicense,
   createMiningLicense,
@@ -9,13 +10,20 @@ import {
   getMiningLicenses,
   type MiningLicense,
 } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 export function MiningLicensesList() {
   const [licenses, setLicenses] = useState<MiningLicense[]>([])
   const [code, setCode] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [togglingId, setTogglingId] = useState<string | null>(null)
+
+  const filteredLicenses = useMemo(
+    () => licenses.filter((l) => matchesSearch(search, l.code, l.status)),
+    [licenses, search],
+  )
 
   function load() {
     getMiningLicenses()
@@ -89,6 +97,10 @@ export function MiningLicensesList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by license code…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -99,7 +111,7 @@ export function MiningLicensesList() {
             </tr>
           </thead>
           <tbody>
-            {licenses.map((l, i) => (
+            {filteredLicenses.map((l, i) => (
               <tr key={l.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{l.code}</td>
                 <td className="px-4 py-3">
@@ -123,10 +135,10 @@ export function MiningLicensesList() {
                 </td>
               </tr>
             ))}
-            {licenses.length === 0 && (
+            {filteredLicenses.length === 0 && (
               <tr>
                 <td colSpan={3} className="px-4 py-6 text-center text-ink-muted">
-                  No mining licenses yet.
+                  {licenses.length === 0 ? 'No mining licenses yet.' : 'No licenses match your search.'}
                 </td>
               </tr>
             )}

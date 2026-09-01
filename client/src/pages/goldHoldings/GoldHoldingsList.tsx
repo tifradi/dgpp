@@ -1,8 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import { createGoldHolding, getCustodians, getGoldHoldings, type Custodian, type GoldHolding } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 const inputClass =
   'mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 text-sm outline-none focus:border-navy-700'
@@ -20,8 +22,14 @@ export function GoldHoldingsList() {
   const [valueTzs, setValueTzs] = useState('')
   const [recordedAt, setRecordedAt] = useState(todayIso())
   const [notes, setNotes] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  const filteredHoldings = useMemo(
+    () => holdings.filter((h) => matchesSearch(search, h.custodianName, h.notes, h.recordedAt)),
+    [holdings, search],
+  )
 
   function load() {
     getGoldHoldings()
@@ -149,6 +157,10 @@ export function GoldHoldingsList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by custodian, date, or notes…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -161,7 +173,7 @@ export function GoldHoldingsList() {
             </tr>
           </thead>
           <tbody>
-            {holdings.map((h, i) => (
+            {filteredHoldings.map((h, i) => (
               <tr key={h.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{h.custodianName}</td>
                 <td className="px-4 py-3 text-ink-muted">{h.quantityGrams.toLocaleString()} g</td>
@@ -172,10 +184,10 @@ export function GoldHoldingsList() {
                 <td className="px-4 py-3 text-ink-muted">{h.notes ?? '—'}</td>
               </tr>
             ))}
-            {holdings.length === 0 && (
+            {filteredHoldings.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-4 py-6 text-center text-ink-muted">
-                  No gold holdings recorded yet.
+                  {holdings.length === 0 ? 'No gold holdings recorded yet.' : 'No holdings match your search.'}
                 </td>
               </tr>
             )}

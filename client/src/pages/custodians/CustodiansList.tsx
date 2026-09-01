@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import {
   createCustodian,
   getCountries,
@@ -12,6 +13,7 @@ import {
   type CustodianInstitution,
   type CustodianType,
 } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 const inputClass =
   'mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 text-sm outline-none focus:border-navy-700'
@@ -30,8 +32,14 @@ export function CustodiansList() {
   const [type, setType] = useState<CustodianType>('institution_country')
   const [countryId, setCountryId] = useState('')
   const [institutionId, setInstitutionId] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  const filteredCustodians = useMemo(
+    () => custodians.filter((c) => matchesSearch(search, c.displayName, TYPE_LABELS[c.type])),
+    [custodians, search],
+  )
 
   function load() {
     getCustodians()
@@ -154,6 +162,10 @@ export function CustodiansList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by custodian name or type…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -163,16 +175,16 @@ export function CustodiansList() {
             </tr>
           </thead>
           <tbody>
-            {custodians.map((c, i) => (
+            {filteredCustodians.map((c, i) => (
               <tr key={c.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{c.displayName}</td>
                 <td className="px-4 py-3 text-ink-muted">{TYPE_LABELS[c.type]}</td>
               </tr>
             ))}
-            {custodians.length === 0 && (
+            {filteredCustodians.length === 0 && (
               <tr>
                 <td colSpan={2} className="px-4 py-6 text-center text-ink-muted">
-                  No custodians registered yet.
+                  {custodians.length === 0 ? 'No custodians registered yet.' : 'No custodians match your search.'}
                 </td>
               </tr>
             )}

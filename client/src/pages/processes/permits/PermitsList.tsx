@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Button } from '../../../components/ui/Button'
 import { PageHeader } from '../../../components/ui/PageHeader'
+import { SearchInput } from '../../../components/ui/SearchInput'
 import { getTransportationPermits, type TransportationPermit } from '../../../lib/api'
+import { matchesSearch } from '../../../lib/search'
 import { PermitDrawer } from './PermitDrawer'
 
 const STATUS_LABELS: Record<TransportationPermit['status'], string> = {
@@ -13,9 +15,18 @@ const STATUS_LABELS: Record<TransportationPermit['status'], string> = {
 export function PermitsList() {
   const location = useLocation()
   const [permits, setPermits] = useState<TransportationPermit[]>([])
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [openPermitId, setOpenPermitId] = useState<string | null>(null)
   const [warning] = useState<string | null>(() => (location.state as { warning?: string } | null)?.warning ?? null)
+
+  const filteredPermits = useMemo(
+    () =>
+      permits.filter((p) =>
+        matchesSearch(search, p.permitNo, p.sellerName, p.holderName, p.holderLicenseNo, p.destinationName),
+      ),
+    [permits, search],
+  )
 
   function load() {
     getTransportationPermits()
@@ -44,6 +55,10 @@ export function PermitsList() {
       )}
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by permit no., seller, or license no.…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -57,7 +72,7 @@ export function PermitsList() {
             </tr>
           </thead>
           <tbody>
-            {permits.map((p, i) => (
+            {filteredPermits.map((p, i) => (
               <tr
                 key={p.id}
                 onClick={() => setOpenPermitId(p.id)}
@@ -84,10 +99,10 @@ export function PermitsList() {
                 </td>
               </tr>
             ))}
-            {permits.length === 0 && (
+            {filteredPermits.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-ink-muted">
-                  No gold registered yet.
+                  {permits.length === 0 ? 'No gold registered yet.' : 'No permits match your search.'}
                 </td>
               </tr>
             )}

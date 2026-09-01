@@ -1,14 +1,22 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import { createCustodianInstitution, getCustodianInstitutions, type CustodianInstitution } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 export function InstitutionsList() {
   const [institutions, setInstitutions] = useState<CustodianInstitution[]>([])
   const [name, setName] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  const filteredInstitutions = useMemo(
+    () => institutions.filter((inst) => matchesSearch(search, inst.name)),
+    [institutions, search],
+  )
 
   function load() {
     getCustodianInstitutions()
@@ -68,6 +76,10 @@ export function InstitutionsList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by institution name…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -76,14 +88,16 @@ export function InstitutionsList() {
             </tr>
           </thead>
           <tbody>
-            {institutions.map((inst, i) => (
+            {filteredInstitutions.map((inst, i) => (
               <tr key={inst.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{inst.name}</td>
               </tr>
             ))}
-            {institutions.length === 0 && (
+            {filteredInstitutions.length === 0 && (
               <tr>
-                <td className="px-4 py-6 text-center text-ink-muted">No institutions yet.</td>
+                <td className="px-4 py-6 text-center text-ink-muted">
+                  {institutions.length === 0 ? 'No institutions yet.' : 'No institutions match your search.'}
+                </td>
               </tr>
             )}
           </tbody>

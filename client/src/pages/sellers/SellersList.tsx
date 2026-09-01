@@ -1,12 +1,23 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import { getSellers, type Seller } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 export function SellersList() {
   const [sellers, setSellers] = useState<Seller[]>([])
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
+
+  const filteredSellers = useMemo(
+    () =>
+      sellers.filter((s) =>
+        matchesSearch(search, s.name, s.miningDealerLicenseNo, s.tinVrnNo, s.regionName, s.districtName, s.sellerType),
+      ),
+    [sellers, search],
+  )
 
   useEffect(() => {
     getSellers()
@@ -28,6 +39,10 @@ export function SellersList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by name, license no., TIN/VRN, or region…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -43,7 +58,7 @@ export function SellersList() {
             </tr>
           </thead>
           <tbody>
-            {sellers.map((s, i) => (
+            {filteredSellers.map((s, i) => (
               <tr key={s.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{s.name}</td>
                 <td className="px-4 py-3">
@@ -77,10 +92,10 @@ export function SellersList() {
                 </td>
               </tr>
             ))}
-            {sellers.length === 0 && (
+            {filteredSellers.length === 0 && (
               <tr>
                 <td colSpan={8} className="px-4 py-6 text-center text-ink-muted">
-                  No sellers registered yet.
+                  {sellers.length === 0 ? 'No sellers registered yet.' : 'No sellers match your search.'}
                 </td>
               </tr>
             )}

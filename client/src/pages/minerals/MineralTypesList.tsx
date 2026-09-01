@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import {
   activateMineralType,
   createMineralType,
@@ -9,13 +10,17 @@ import {
   getMineralTypes,
   type MineralType,
 } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 export function MineralTypesList() {
   const [types, setTypes] = useState<MineralType[]>([])
   const [name, setName] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [togglingId, setTogglingId] = useState<string | null>(null)
+
+  const filteredTypes = useMemo(() => types.filter((t) => matchesSearch(search, t.name, t.status)), [types, search])
 
   function load() {
     getMineralTypes()
@@ -88,6 +93,10 @@ export function MineralTypesList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by mineral type name…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -98,7 +107,7 @@ export function MineralTypesList() {
             </tr>
           </thead>
           <tbody>
-            {types.map((t, i) => (
+            {filteredTypes.map((t, i) => (
               <tr key={t.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{t.name}</td>
                 <td className="px-4 py-3">
@@ -122,10 +131,10 @@ export function MineralTypesList() {
                 </td>
               </tr>
             ))}
-            {types.length === 0 && (
+            {filteredTypes.length === 0 && (
               <tr>
                 <td colSpan={3} className="px-4 py-6 text-center text-ink-muted">
-                  No mineral types yet.
+                  {types.length === 0 ? 'No mineral types yet.' : 'No mineral types match your search.'}
                 </td>
               </tr>
             )}

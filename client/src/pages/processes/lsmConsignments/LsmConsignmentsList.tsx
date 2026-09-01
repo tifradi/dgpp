@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../../components/ui/Button'
 import { PageHeader } from '../../../components/ui/PageHeader'
+import { SearchInput } from '../../../components/ui/SearchInput'
 import { getLsmConsignments, type LsmConsignment } from '../../../lib/api'
+import { matchesSearch } from '../../../lib/search'
 
 function formatTzs(amount: number): string {
   return new Intl.NumberFormat('en-TZ', { maximumFractionDigits: 0 }).format(amount)
@@ -10,7 +12,13 @@ function formatTzs(amount: number): string {
 
 export function LsmConsignmentsList() {
   const [consignments, setConsignments] = useState<LsmConsignment[]>([])
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
+
+  const filteredConsignments = useMemo(
+    () => consignments.filter((c) => matchesSearch(search, c.permitNo, c.sellerName, c.mineralTypeName)),
+    [consignments, search],
+  )
 
   useEffect(() => {
     getLsmConsignments()
@@ -32,6 +40,10 @@ export function LsmConsignmentsList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by permit, seller, or mineral…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -46,7 +58,7 @@ export function LsmConsignmentsList() {
             </tr>
           </thead>
           <tbody>
-            {consignments.map((c, i) => (
+            {filteredConsignments.map((c, i) => (
               <tr key={c.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{c.permitNo}</td>
                 <td className="px-4 py-3 text-ink-muted">{c.sellerName}</td>
@@ -57,10 +69,10 @@ export function LsmConsignmentsList() {
                 <td className="px-4 py-3 text-ink-muted">{new Date(c.createdAt).toLocaleDateString()}</td>
               </tr>
             ))}
-            {consignments.length === 0 && (
+            {filteredConsignments.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-4 py-6 text-center text-ink-muted">
-                  No consignments recorded yet.
+                  {consignments.length === 0 ? 'No consignments recorded yet.' : 'No consignments match your search.'}
                 </td>
               </tr>
             )}

@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import {
   getInvoices,
   payInvoice,
@@ -9,6 +10,7 @@ import {
   type InvoiceStatus,
   type InvoiceType,
 } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 const inputClass =
   'mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 text-sm outline-none focus:border-navy-700'
@@ -64,7 +66,13 @@ export function InvoicesList() {
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const [typeFilter, setTypeFilter] = useState<InvoiceType | ''>('')
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | ''>('unpaid')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
+
+  const filteredInvoices = useMemo(
+    () => invoices.filter((inv) => matchesSearch(search, inv.invoiceNo, inv.sellerName, inv.appliedToInvoiceNo)),
+    [invoices, search],
+  )
 
   function load() {
     getInvoices({ type: typeFilter || undefined, status: statusFilter || undefined })
@@ -109,6 +117,10 @@ export function InvoicesList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by invoice no. or seller…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -123,7 +135,7 @@ export function InvoicesList() {
             </tr>
           </thead>
           <tbody>
-            {invoices.map((inv, i) => (
+            {filteredInvoices.map((inv, i) => (
               <tr key={inv.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{inv.invoiceNo}</td>
                 <td className="px-4 py-3 text-ink-muted">
@@ -146,10 +158,10 @@ export function InvoicesList() {
                 <td className="px-4 py-3">{inv.status === 'unpaid' && <PayForm invoice={inv} onPaid={handlePaid} />}</td>
               </tr>
             ))}
-            {invoices.length === 0 && (
+            {filteredInvoices.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-4 py-6 text-center text-ink-muted">
-                  No invoices found.
+                  {invoices.length === 0 ? 'No invoices found.' : 'No invoices match your search.'}
                 </td>
               </tr>
             )}

@@ -1,13 +1,21 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { StageBadge } from '../../../components/process/StageBadge'
 import { Button } from '../../../components/ui/Button'
 import { PageHeader } from '../../../components/ui/PageHeader'
+import { SearchInput } from '../../../components/ui/SearchInput'
 import { getGoldPurchaseAgreements, type GoldPurchaseAgreement } from '../../../lib/api'
+import { matchesSearch } from '../../../lib/search'
 
 export function AgreementsList() {
   const [agreements, setAgreements] = useState<GoldPurchaseAgreement[]>([])
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
+
+  const filteredAgreements = useMemo(
+    () => agreements.filter((a) => matchesSearch(search, a.agreementNo, a.sellerName, a.stage)),
+    [agreements, search],
+  )
 
   useEffect(() => {
     getGoldPurchaseAgreements()
@@ -29,6 +37,10 @@ export function AgreementsList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by agreement no., seller, or stage…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -42,7 +54,7 @@ export function AgreementsList() {
             </tr>
           </thead>
           <tbody>
-            {agreements.map((a, i) => (
+            {filteredAgreements.map((a, i) => (
               <tr key={a.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{a.agreementNo}</td>
                 <td className="px-4 py-3 text-ink-muted">{a.sellerName}</td>
@@ -60,10 +72,10 @@ export function AgreementsList() {
                 </td>
               </tr>
             ))}
-            {agreements.length === 0 && (
+            {filteredAgreements.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-ink-muted">
-                  No agreements recorded yet.
+                  {agreements.length === 0 ? 'No agreements recorded yet.' : 'No agreements match your search.'}
                 </td>
               </tr>
             )}

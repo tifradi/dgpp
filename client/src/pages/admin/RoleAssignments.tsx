@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import {
   createRoleAssignment,
   deleteRoleAssignment,
@@ -11,6 +12,7 @@ import {
   type Role,
   type RoleAssignment,
 } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 export function AdminRoleAssignments() {
   const [assignments, setAssignments] = useState<RoleAssignment[]>([])
@@ -18,9 +20,15 @@ export function AdminRoleAssignments() {
   const [roles, setRoles] = useState<Role[]>([])
   const [userId, setUserId] = useState('')
   const [roleId, setRoleId] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [revokingId, setRevokingId] = useState<string | null>(null)
+
+  const filteredAssignments = useMemo(
+    () => assignments.filter((a) => matchesSearch(search, a.userName, a.userEmail, a.roleName)),
+    [assignments, search],
+  )
 
   function load() {
     getRoleAssignments()
@@ -119,6 +127,10 @@ export function AdminRoleAssignments() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by user, email, or role…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -130,7 +142,7 @@ export function AdminRoleAssignments() {
             </tr>
           </thead>
           <tbody>
-            {assignments.map((a, i) => (
+            {filteredAssignments.map((a, i) => (
               <tr key={a.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3">
                   <p className="font-semibold text-navy-900">{a.userName}</p>
@@ -152,10 +164,10 @@ export function AdminRoleAssignments() {
                 </td>
               </tr>
             ))}
-            {assignments.length === 0 && (
+            {filteredAssignments.length === 0 && (
               <tr>
                 <td colSpan={4} className="px-4 py-6 text-center text-ink-muted">
-                  No role assignments yet.
+                  {assignments.length === 0 ? 'No role assignments yet.' : 'No assignments match your search.'}
                 </td>
               </tr>
             )}

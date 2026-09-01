@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../../components/ui/Button'
 import { PageHeader } from '../../../components/ui/PageHeader'
+import { SearchInput } from '../../../components/ui/SearchInput'
 import { getRefineryBatches, type RefineryBatch } from '../../../lib/api'
+import { matchesSearch } from '../../../lib/search'
 import { RefineryBatchDrawer } from './RefineryBatchDrawer'
 
 const STATUS_STYLES: Record<RefineryBatch['status'], string> = {
@@ -13,8 +15,17 @@ const STATUS_STYLES: Record<RefineryBatch['status'], string> = {
 
 export function RefineryBatchesList() {
   const [batches, setBatches] = useState<RefineryBatch[]>([])
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [openBatchId, setOpenBatchId] = useState<string | null>(null)
+
+  const filteredBatches = useMemo(
+    () =>
+      batches.filter((b) =>
+        matchesSearch(search, b.batchRef, b.reference, b.sellerName, b.refineryName, b.status, b.receivedAt),
+      ),
+    [batches, search],
+  )
 
   useEffect(() => {
     getRefineryBatches()
@@ -36,6 +47,10 @@ export function RefineryBatchesList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by receipt no., reference, seller, or refinery…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -45,12 +60,13 @@ export function RefineryBatchesList() {
               <th className="px-4 py-3 font-medium">Refinery</th>
               <th className="px-4 py-3 font-medium">Permits</th>
               <th className="px-4 py-3 font-medium">Received weight</th>
+              <th className="px-4 py-3 font-medium">Received date</th>
               <th className="px-4 py-3 font-medium">Status</th>
               <th className="px-4 py-3 font-medium" />
             </tr>
           </thead>
           <tbody>
-            {batches.map((b, i) => (
+            {filteredBatches.map((b, i) => (
               <tr
                 key={b.id}
                 onClick={() => setOpenBatchId(b.id)}
@@ -61,6 +77,7 @@ export function RefineryBatchesList() {
                 <td className="px-4 py-3 text-ink-muted">{b.refineryName}</td>
                 <td className="px-4 py-3 text-ink-muted">{b.permitCount}</td>
                 <td className="px-4 py-3 text-ink-muted">{b.receivedWeightGrams.toLocaleString()} g</td>
+                <td className="px-4 py-3 text-ink-muted">{b.receivedAt}</td>
                 <td className="px-4 py-3">
                   <span className={`rounded-full px-2 py-0.5 text-xs font-semibold capitalize ${STATUS_STYLES[b.status]}`}>
                     {b.status}
@@ -77,10 +94,10 @@ export function RefineryBatchesList() {
                 </td>
               </tr>
             ))}
-            {batches.length === 0 && (
+            {filteredBatches.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-ink-muted">
-                  No refinery batches recorded yet.
+                <td colSpan={8} className="px-4 py-6 text-center text-ink-muted">
+                  {batches.length === 0 ? 'No refinery batches recorded yet.' : 'No batches match your search.'}
                 </td>
               </tr>
             )}

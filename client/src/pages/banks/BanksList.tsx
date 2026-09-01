@@ -1,14 +1,19 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import { createBank, getBanks, type Bank } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 export function BanksList() {
   const [banks, setBanks] = useState<Bank[]>([])
   const [name, setName] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  const filteredBanks = useMemo(() => banks.filter((b) => matchesSearch(search, b.name)), [banks, search])
 
   function load() {
     getBanks()
@@ -63,6 +68,10 @@ export function BanksList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by bank name…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -73,7 +82,7 @@ export function BanksList() {
             </tr>
           </thead>
           <tbody>
-            {banks.map((b, i) => (
+            {filteredBanks.map((b, i) => (
               <tr key={b.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{b.name}</td>
                 <td className="px-4 py-3 text-ink-muted">{b.branches.length}</td>
@@ -84,10 +93,10 @@ export function BanksList() {
                 </td>
               </tr>
             ))}
-            {banks.length === 0 && (
+            {filteredBanks.length === 0 && (
               <tr>
                 <td colSpan={3} className="px-4 py-6 text-center text-ink-muted">
-                  No banks registered yet.
+                  {banks.length === 0 ? 'No banks registered yet.' : 'No banks match your search.'}
                 </td>
               </tr>
             )}

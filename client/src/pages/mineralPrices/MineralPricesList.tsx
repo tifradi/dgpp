@@ -1,9 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import { useAuth } from '../../context/AuthContext'
 import { getMineralPrices, getMineralTypes, upsertMineralPrice, type MineralPrice, type MineralType } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 const inputClass =
   'mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 text-sm outline-none focus:border-navy-700'
@@ -23,8 +25,14 @@ export function MineralPricesList() {
   const [mineralTypeId, setMineralTypeId] = useState('')
   const [priceDate, setPriceDate] = useState(new Date().toISOString().slice(0, 10))
   const [pricePerGramTzs, setPricePerGramTzs] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  const filteredPrices = useMemo(
+    () => prices.filter((p) => matchesSearch(search, p.mineralTypeName, p.priceDate)),
+    [prices, search],
+  )
 
   function load() {
     getMineralPrices()
@@ -133,6 +141,10 @@ export function MineralPricesList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by mineral or date…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -143,17 +155,17 @@ export function MineralPricesList() {
             </tr>
           </thead>
           <tbody>
-            {prices.map((p, i) => (
+            {filteredPrices.map((p, i) => (
               <tr key={p.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 text-ink-muted">{p.priceDate}</td>
                 <td className="px-4 py-3 font-semibold text-navy-900">{p.mineralTypeName}</td>
                 <td className="px-4 py-3 text-ink-muted">{formatTzs(p.pricePerGramTzs)}</td>
               </tr>
             ))}
-            {prices.length === 0 && (
+            {filteredPrices.length === 0 && (
               <tr>
                 <td colSpan={3} className="px-4 py-6 text-center text-ink-muted">
-                  No prices set yet.
+                  {prices.length === 0 ? 'No prices set yet.' : 'No prices match your search.'}
                 </td>
               </tr>
             )}

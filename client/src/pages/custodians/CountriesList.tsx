@@ -1,14 +1,19 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import { createCountry, getCountries, type Country } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 export function CountriesList() {
   const [countries, setCountries] = useState<Country[]>([])
   const [name, setName] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  const filteredCountries = useMemo(() => countries.filter((c) => matchesSearch(search, c.name)), [countries, search])
 
   function load() {
     getCountries()
@@ -68,6 +73,10 @@ export function CountriesList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by country name…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -76,14 +85,16 @@ export function CountriesList() {
             </tr>
           </thead>
           <tbody>
-            {countries.map((c, i) => (
+            {filteredCountries.map((c, i) => (
               <tr key={c.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{c.name}</td>
               </tr>
             ))}
-            {countries.length === 0 && (
+            {filteredCountries.length === 0 && (
               <tr>
-                <td className="px-4 py-6 text-center text-ink-muted">No countries yet.</td>
+                <td className="px-4 py-6 text-center text-ink-muted">
+                  {countries.length === 0 ? 'No countries yet.' : 'No countries match your search.'}
+                </td>
               </tr>
             )}
           </tbody>

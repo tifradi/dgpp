@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import { getCreditorBalance, getSellers, type Seller } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 function formatTzs(amount: number): string {
   return new Intl.NumberFormat('en-TZ', { maximumFractionDigits: 0 }).format(amount)
@@ -10,7 +12,13 @@ function formatTzs(amount: number): string {
 export function CreditorsList() {
   const [sellers, setSellers] = useState<Seller[]>([])
   const [balances, setBalances] = useState<Map<string, number>>(new Map())
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
+
+  const filteredSellers = useMemo(
+    () => sellers.filter((s) => matchesSearch(search, s.name, s.sellerType)),
+    [sellers, search],
+  )
 
   useEffect(() => {
     getSellers()
@@ -30,6 +38,10 @@ export function CreditorsList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by seller name or type…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -41,7 +53,7 @@ export function CreditorsList() {
             </tr>
           </thead>
           <tbody>
-            {sellers.map((s, i) => {
+            {filteredSellers.map((s, i) => {
               const balance = balances.get(s.id) ?? 0
               return (
                 <tr key={s.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
@@ -58,10 +70,10 @@ export function CreditorsList() {
                 </tr>
               )
             })}
-            {sellers.length === 0 && (
+            {filteredSellers.length === 0 && (
               <tr>
                 <td colSpan={4} className="px-4 py-6 text-center text-ink-muted">
-                  No sellers registered yet.
+                  {sellers.length === 0 ? 'No sellers registered yet.' : 'No sellers match your search.'}
                 </td>
               </tr>
             )}

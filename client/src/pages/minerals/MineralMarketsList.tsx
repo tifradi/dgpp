@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import {
   activateMineralMarket,
   createMineralMarket,
@@ -9,13 +10,17 @@ import {
   getMineralMarkets,
   type MineralMarket,
 } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 export function MineralMarketsList() {
   const [markets, setMarkets] = useState<MineralMarket[]>([])
   const [name, setName] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [togglingId, setTogglingId] = useState<string | null>(null)
+
+  const filteredMarkets = useMemo(() => markets.filter((m) => matchesSearch(search, m.name, m.status)), [markets, search])
 
   function load() {
     getMineralMarkets()
@@ -89,6 +94,10 @@ export function MineralMarketsList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by market name…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -99,7 +108,7 @@ export function MineralMarketsList() {
             </tr>
           </thead>
           <tbody>
-            {markets.map((m, i) => (
+            {filteredMarkets.map((m, i) => (
               <tr key={m.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{m.name}</td>
                 <td className="px-4 py-3">
@@ -123,10 +132,10 @@ export function MineralMarketsList() {
                 </td>
               </tr>
             ))}
-            {markets.length === 0 && (
+            {filteredMarkets.length === 0 && (
               <tr>
                 <td colSpan={3} className="px-4 py-6 text-center text-ink-muted">
-                  No mineral markets yet.
+                  {markets.length === 0 ? 'No mineral markets yet.' : 'No markets match your search.'}
                 </td>
               </tr>
             )}

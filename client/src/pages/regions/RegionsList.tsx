@@ -1,14 +1,19 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { SearchInput } from '../../components/ui/SearchInput'
 import { createRegion, getRegions, type Region } from '../../lib/api'
+import { matchesSearch } from '../../lib/search'
 
 export function RegionsList() {
   const [regions, setRegions] = useState<Region[]>([])
   const [name, setName] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  const filteredRegions = useMemo(() => regions.filter((r) => matchesSearch(search, r.name)), [regions, search])
 
   function load() {
     getRegions()
@@ -63,6 +68,10 @@ export function RegionsList() {
 
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
+      <div className="mb-4">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by region name…" />
+      </div>
+
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -73,7 +82,7 @@ export function RegionsList() {
             </tr>
           </thead>
           <tbody>
-            {regions.map((r, i) => (
+            {filteredRegions.map((r, i) => (
               <tr key={r.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{r.name}</td>
                 <td className="px-4 py-3 text-ink-muted">{r.districts.length}</td>
@@ -84,10 +93,10 @@ export function RegionsList() {
                 </td>
               </tr>
             ))}
-            {regions.length === 0 && (
+            {filteredRegions.length === 0 && (
               <tr>
                 <td colSpan={3} className="px-4 py-6 text-center text-ink-muted">
-                  No regions registered yet.
+                  {regions.length === 0 ? 'No regions registered yet.' : 'No regions match your search.'}
                 </td>
               </tr>
             )}
