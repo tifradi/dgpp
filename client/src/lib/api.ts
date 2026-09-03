@@ -818,12 +818,15 @@ export interface RefineryBatch {
   refineryRepresentativeName: string | null
   status: 'received' | 'agreed' | 'disputed'
   permitCount: number
+  permitNos: string[]
   createdAt: string
 }
 
 export interface RefineryResultItem {
   id: string
   resultId: string
+  permitId: string | null
+  permitNo: string | null
   mineralTypeId: string
   mineralTypeName: string
   meltedWeightGrams: number
@@ -896,6 +899,7 @@ export function createRefineryBatch(input: {
 }
 
 export interface NewRefineryResultItemInput {
+  permitId: string
   mineralTypeId: string
   meltedWeightGrams: string
   purityPercent: string
@@ -973,13 +977,26 @@ export interface AgreementApproval {
   notes: string | null
 }
 
+export type PaymentInstructionStatus = 'pending' | 'completed' | 'failed'
+
+export interface SettlementInvoice {
+  invoiceNo: string
+  amountTzs: number
+  status: InvoiceStatus
+  paymentInstruction: {
+    status: PaymentInstructionStatus
+    externalReference: string | null
+    paidDate: string | null
+  } | null
+}
+
 export interface GoldPurchaseAgreement {
   id: string
   agreementNo: string
   resultId: string
   sellerId: string
   sellerName: string
-  bankAccount: { id: string; bankName: string; branchName: string; accountNo: string }
+  bankAccount: { id: string; bankName: string; branchName: string; accountNo: string; accountHolderName: string }
   batchId: string
   batchRef: string
   refineryName: string
@@ -999,6 +1016,7 @@ export interface GoldPurchaseAgreement {
   attachmentFileName: string | null
   stage: PaymentStage
   payment: AgreementPayment | null
+  settlementInvoice: SettlementInvoice | null
   approvals: AgreementApproval[]
   createdAt: string
 }
@@ -1036,14 +1054,6 @@ export function approveAgreementStep(id: string, step: ApprovalStep, notes: stri
   return postJsonAuthed<GoldPurchaseAgreement>(`/api/gold-purchase-agreements/${id}/approvals/${step}/approve`, { notes })
 }
 
-/** Records the actual payment and moves processing_payment -> payment_completed. */
-export function payAgreement(
-  id: string,
-  input: { amountTzs: string; paidDate: string; paymentReference: string; paidBy: string; notes: string },
-) {
-  return postJsonAuthed<GoldPurchaseAgreement>(`/api/gold-purchase-agreements/${id}/pay`, input)
-}
-
 /** Uploads (or replaces) the scanned/signed copy of the agreement. */
 export function uploadAgreementAttachment(id: string, file: File) {
   const formData = new FormData()
@@ -1072,12 +1082,48 @@ export async function downloadAgreementAttachment(id: string, fileName: string):
   URL.revokeObjectURL(url)
 }
 
-/** Raises the standard invoice (100% of confirmed value) for an LSM agreement. */
-export function generateStandardInvoice(agreementId: string) {
-  return postJsonAuthed<{ id: string; invoiceNo: string; amountTzs: number }>(
-    `/api/gold-purchase-agreements/${agreementId}/generate-standard-invoice`,
-    {},
-  )
+export interface AgreementDocumentsRefinery {
+  id: string
+  name: string
+  address: string | null
+  phone: string | null
+  email: string | null
+}
+
+export interface AgreementDocumentsBatch {
+  id: string
+  batchRef: string
+  reference: string | null
+  receivedAt: string
+  receivedTime: string | null
+  receivedWeightGrams: number
+  broughtByName: string | null
+  witnessName: string | null
+  refineryRepresentativeName: string | null
+}
+
+export interface AgreementMineralItem {
+  mineralTypeName: string
+  meltedWeightGrams: number
+  purityPercent: number
+  pricePerGramTzs: number | null
+  fineWeightGrams: number
+  totalValueTzs: number | null
+}
+
+export interface AgreementDocumentsData {
+  agreement: GoldPurchaseAgreement
+  resultDate: string
+  seller: Seller
+  refinery: AgreementDocumentsRefinery | null
+  batch: AgreementDocumentsBatch
+  mineralItems: AgreementMineralItem[]
+  permits: TransportationPermit[]
+}
+
+/** Everything needed to render the three print-ready documents (GPA, receipts, permits) for one agreement. */
+export function getAgreementDocuments(id: string) {
+  return getJson<AgreementDocumentsData>(`/api/gold-purchase-agreements/${id}/documents`)
 }
 
 // --- Processes: LSM consignments & prepayment ----------------------------
@@ -1140,8 +1186,37 @@ export function getInvoices(filter?: { sellerId?: string; status?: InvoiceStatus
   return getJson<Invoice[]>(`/api/invoices${query ? `?${query}` : ''}`)
 }
 
-export function payInvoice(id: string, input: { paidDate: string; paymentReference: string }) {
-  return postJsonAuthed<Invoice>(`/api/invoices/${id}/pay`, input)
+// --- Payment instructions (interface table to the external payment system) ---
+
+export interface PaymentInstruction {
+  id: string
+  invoiceId: string
+  invoiceNo: string
+  invoiceType: InvoiceType
+  agreementId: string | null
+  agreementNo: string | null
+  sellerId: string
+  sellerName: string
+  amountTzs: number
+  bankName: string
+  branchName: string
+  accountNo: string
+  accountHolderName: string
+  status: PaymentInstructionStatus
+  externalReference: string | null
+  feedbackNotes: string | null
+  feedbackAt: string | null
+  paidDate: string | null
+  createdAt: string
+}
+
+/** Staff, read-only view of the interface table - what's pending/completed/failed with the external payment system. */
+export function getPaymentInstructions(filter?: { status?: PaymentInstructionStatus; sellerId?: string }) {
+  const params = new URLSearchParams()
+  if (filter?.status) params.set('status', filter.status)
+  if (filter?.sellerId) params.set('sellerId', filter.sellerId)
+  const query = params.toString()
+  return getJson<PaymentInstruction[]>(`/api/payment-instructions${query ? `?${query}` : ''}`)
 }
 
 // --- Creditors (ASM & LSM sellers) -----------------------------------------

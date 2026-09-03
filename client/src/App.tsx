@@ -22,6 +22,9 @@ import { SellerTrack } from './pages/permitTracker/SellerTrack'
 import { AgreementDetail } from './pages/processes/agreements/AgreementDetail'
 import { AgreementNew } from './pages/processes/agreements/AgreementNew'
 import { AgreementsList } from './pages/processes/agreements/AgreementsList'
+import { AgreementPrintGpa } from './pages/processes/agreements/print/AgreementPrintGpa'
+import { AgreementPrintPermits } from './pages/processes/agreements/print/AgreementPrintPermits'
+import { AgreementPrintReceipts } from './pages/processes/agreements/print/AgreementPrintReceipts'
 import { LsmConsignmentNew } from './pages/processes/lsmConsignments/LsmConsignmentNew'
 import { LsmConsignmentsList } from './pages/processes/lsmConsignments/LsmConsignmentsList'
 import { PermitNew } from './pages/processes/permits/PermitNew'
@@ -35,6 +38,7 @@ import { RegionsList } from './pages/regions/RegionsList'
 import { CreditorStatement } from './pages/creditors/CreditorStatement'
 import { CreditorsList } from './pages/creditors/CreditorsList'
 import { InvoicesList } from './pages/invoices/InvoicesList'
+import { PaymentInstructionsList } from './pages/paymentInstructions/PaymentInstructionsList'
 import { LsmSettlementReport } from './pages/reports/LsmSettlementReport'
 import { SellerDetail } from './pages/sellers/SellerDetail'
 import { SellerEdit } from './pages/sellers/SellerEdit'
@@ -48,6 +52,30 @@ function App() {
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/track" element={<SellerTrack />} />
+          <Route
+            path="/processes/agreements/:id/print/gpa"
+            element={
+              <ProtectedRoute>
+                <AgreementPrintGpa />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/processes/agreements/:id/print/receipts"
+            element={
+              <ProtectedRoute>
+                <AgreementPrintReceipts />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/processes/agreements/:id/print/permits"
+            element={
+              <ProtectedRoute>
+                <AgreementPrintPermits />
+              </ProtectedRoute>
+            }
+          />
           <Route
             element={
               <ProtectedRoute>
@@ -88,6 +116,7 @@ function App() {
             <Route path="/processes/lsm-consignments" element={<LsmConsignmentsList />} />
             <Route path="/processes/lsm-consignments/new" element={<LsmConsignmentNew />} />
             <Route path="/invoices" element={<InvoicesList />} />
+            <Route path="/payment-instructions" element={<PaymentInstructionsList />} />
             <Route path="/creditors" element={<CreditorsList />} />
             <Route path="/creditors/:sellerId" element={<CreditorStatement />} />
             <Route path="/reports/lsm-settlement" element={<LsmSettlementReport />} />

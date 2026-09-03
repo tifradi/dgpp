@@ -31,27 +31,42 @@ export function RefineryBatchDrawer({ batchId, onClose }: { batchId: string | nu
       {!batch && !error && <p className="text-sm text-ink-muted">Loading…</p>}
       {batch && (
         <div className="flex flex-col gap-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-lg font-semibold text-navy-900">{batch.batchRef}</p>
-              <p className="text-sm text-ink-muted">
-                {batch.sellerName} &middot; {batch.refineryName}
-              </p>
+          <div>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-lg font-semibold text-navy-900">{batch.batchRef}</p>
+                <p className="text-sm text-ink-muted">
+                  {batch.sellerName} &middot; {batch.refineryName}
+                </p>
+              </div>
+              <span
+                className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${STATUS_STYLES[batch.status]}`}
+              >
+                {batch.status}
+              </span>
             </div>
-            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold capitalize ${STATUS_STYLES[batch.status]}`}>
-              {batch.status}
-            </span>
+
+            <div className="mt-4 grid grid-cols-3 gap-3">
+              <div className="rounded-md border border-border bg-surface-alt px-3 py-2 text-center">
+                <p className="text-[11px] uppercase tracking-wide text-ink-muted">Received weight</p>
+                <p className="mt-1 text-sm font-semibold text-navy-900">{batch.receivedWeightGrams.toLocaleString()} g</p>
+              </div>
+              <div className="rounded-md border border-border bg-surface-alt px-3 py-2 text-center">
+                <p className="text-[11px] uppercase tracking-wide text-ink-muted">Permits</p>
+                <p className="mt-1 text-sm font-semibold text-navy-900">{batch.permits.length}</p>
+              </div>
+              <div className="rounded-md border border-border bg-surface-alt px-3 py-2 text-center">
+                <p className="text-[11px] uppercase tracking-wide text-ink-muted">Received</p>
+                <p className="mt-1 text-sm font-semibold text-navy-900">{batch.receivedAt}</p>
+              </div>
+            </div>
           </div>
 
-          <div>
+          <div className="rounded-md border border-border bg-surface p-4 shadow-sm">
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-ink-muted">Receiving</h3>
             <dl className="grid grid-cols-2 gap-y-3 text-sm">
               <dt className="text-ink-muted">Reference</dt>
               <dd className="text-right font-medium text-navy-900">{batch.reference ?? '—'}</dd>
-              <dt className="text-ink-muted">Received weight</dt>
-              <dd className="text-right font-medium text-navy-900">{batch.receivedWeightGrams.toLocaleString()} g</dd>
-              <dt className="text-ink-muted">Received date</dt>
-              <dd className="text-right font-medium text-navy-900">{batch.receivedAt}</dd>
               <dt className="text-ink-muted">Received time</dt>
               <dd className="text-right font-medium text-navy-900">{batch.receivedTime ?? '—'}</dd>
               <dt className="text-ink-muted">Brought by</dt>
@@ -63,16 +78,19 @@ export function RefineryBatchDrawer({ batchId, onClose }: { batchId: string | nu
             </dl>
           </div>
 
-          <div>
+          <div className="rounded-md border border-border bg-surface p-4 shadow-sm">
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-ink-muted">
               Consolidated permits ({batch.permits.length})
             </h3>
-            <ul className="flex flex-col gap-2 text-sm">
+            <ul className="flex flex-col gap-2">
               {batch.permits.map((p) => (
-                <li key={p.id} className="flex items-center justify-between gap-3">
-                  <span className="font-medium text-navy-900">{p.permitNo}</span>
-                  <span className="text-right text-ink-muted">
-                    {p.mineralTypeName} &middot; {p.netWeightKg} kg before
+                <li key={p.id} className="rounded-md border border-border bg-surface-alt px-3 py-2 text-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-medium text-navy-900">{p.permitNo}</span>
+                    <span className="shrink-0 text-ink-muted">{p.mineralTypeName}</span>
+                  </div>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    {p.netWeightKg} kg before
                     {p.witnessedGrossWeightGrams !== null && p.witnessedNetWeightGrams !== null && (
                       <>
                         {' '}
@@ -80,7 +98,7 @@ export function RefineryBatchDrawer({ batchId, onClose }: { batchId: string | nu
                         {p.witnessedNetWeightGrams.toLocaleString()} g net
                       </>
                     )}
-                  </span>
+                  </p>
                 </li>
               ))}
             </ul>
@@ -93,7 +111,7 @@ export function RefineryBatchDrawer({ batchId, onClose }: { batchId: string | nu
 
           <Link
             to={`/processes/refinery-batches/${batch.id}`}
-            className="text-sm font-semibold text-navy-700 hover:text-gold-600"
+            className="inline-flex items-center justify-center gap-2 rounded-sm border border-navy-800 px-5 py-2.5 text-sm font-semibold text-navy-800 transition-colors hover:bg-navy-800 hover:text-white"
           >
             Open full page (record results) &rarr;
           </Link>

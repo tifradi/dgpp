@@ -16,6 +16,7 @@ import mineralMarketsRouter from './routes/mineralMarkets.js'
 import mineralPricesRouter from './routes/mineralPrices.js'
 import mineralTypesRouter from './routes/mineralTypes.js'
 import miningLicensesRouter from './routes/miningLicenses.js'
+import paymentInstructionsRouter from './routes/paymentInstructions.js'
 import permitTrackerRouter from './routes/permitTracker.js'
 import refineriesRouter from './routes/refineries.js'
 import refineryBatchesRouter from './routes/refineryBatches.js'
@@ -45,6 +46,7 @@ app.use('/api/users', requireAuth, requireRole('Administrator'), usersRouter)
 app.use('/api/roles', requireAuth, requireRole('Administrator'), rolesRouter)
 app.use('/api/role-assignments', requireAuth, requireRole('Administrator'), roleAssignmentsRouter)
 app.use('/api/permit-tracker', permitTrackerRouter)
+app.use('/api/payment-instructions', paymentInstructionsRouter)
 app.use('/api/sellers', requireAuth, sellersRouter)
 app.use('/api/banks', requireAuth, banksRouter)
 app.use('/api/regions', requireAuth, regionsRouter)

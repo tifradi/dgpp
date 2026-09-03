@@ -65,6 +65,8 @@ interface ResultRow {
 interface ItemRow {
   id: string
   result_id: string
+  permit_id: string | null
+  permit_no: string | null
   mineral_type_id: string
   mineral_type_name: string
   melted_weight_grams: string
@@ -78,6 +80,8 @@ function toItem(row: ItemRow) {
   return {
     id: row.id,
     resultId: row.result_id,
+    permitId: row.permit_id,
+    permitNo: row.permit_no,
     mineralTypeId: row.mineral_type_id,
     mineralTypeName: row.mineral_type_name,
     meltedWeightGrams: Number(row.melted_weight_grams),
@@ -92,9 +96,14 @@ async function getItemsByResult(resultIds: string[]): Promise<Map<string, Return
   if (resultIds.length === 0) return new Map()
   const rows = await db<ItemRow>('refinery_result_items as i')
     .join('mineral_types as mt', 'i.mineral_type_id', 'mt.id')
+    .leftJoin('transportation_permits as p', 'i.permit_id', 'p.id')
     .whereIn('i.result_id', resultIds)
-    .select('i.*', 'mt.name as mineral_type_name')
-    .orderBy('i.created_at', 'asc')
+    .select('i.*', 'mt.name as mineral_type_name', 'p.permit_no')
+    // Ordered by permit first so the client can group each permit's items
+    // into a contiguous, row-spanned block - items within the same POST can
+    // share an identical created_at timestamp, which would otherwise leave
+    // their relative order (and therefore the grouping) undefined.
+    .orderBy(['i.result_id', 'i.permit_id', 'i.created_at'])
 
   const map = new Map<string, ReturnType<typeof toItem>[]>()
   for (const row of rows) {
@@ -112,7 +121,7 @@ function batchesQuery() {
     .select('b.*', 'r.name as refinery_name', 's.name as seller_name', 's.seller_type')
 }
 
-function toBatch(row: BatchRow, permitCount: number) {
+function toBatch(row: BatchRow, permitNos: string[]) {
   return {
     id: row.id,
     batchRef: row.batch_ref,
@@ -130,7 +139,8 @@ function toBatch(row: BatchRow, permitCount: number) {
     witnessName: row.witness_name,
     refineryRepresentativeName: row.refinery_representative_name,
     status: row.status,
-    permitCount,
+    permitCount: permitNos.length,
+    permitNos,
     createdAt: row.created_at,
   }
 }
@@ -161,18 +171,23 @@ router.get('/', async (req, res) => {
     query = query.where('b.refinery_id', req.user!.refineryId)
   }
   const batches = await query.orderBy('b.created_at', 'desc')
-  const counts = batches.length
-    ? await db('refinery_batch_permits')
+  const permitRows = batches.length
+    ? await db('refinery_batch_permits as rbp')
+        .join('transportation_permits as p', 'rbp.permit_id', 'p.id')
         .whereIn(
-          'batch_id',
+          'rbp.batch_id',
           batches.map((b) => b.id),
         )
-        .select('batch_id')
-        .count<{ batch_id: string; count: string }[]>('id as count')
-        .groupBy('batch_id')
+        .select('rbp.batch_id', 'p.permit_no')
+        .orderBy('p.permit_no', 'asc')
     : []
-  const countByBatch = new Map(counts.map((c) => [c.batch_id, Number(c.count)]))
-  res.json(batches.map((b) => toBatch(b, countByBatch.get(b.id) ?? 0)))
+  const permitNosByBatch = new Map<string, string[]>()
+  for (const row of permitRows) {
+    const list = permitNosByBatch.get(row.batch_id) ?? []
+    list.push(row.permit_no as string)
+    permitNosByBatch.set(row.batch_id, list)
+  }
+  res.json(batches.map((b) => toBatch(b, permitNosByBatch.get(b.id) ?? [])))
 })
 
 router.get('/:id', async (req, res) => {
@@ -214,7 +229,10 @@ router.get('/:id', async (req, res) => {
   const agreementIdsWithStandardInvoice = new Set(standardInvoiceRows.map((i) => i.agreement_id))
 
   res.json({
-    ...toBatch(batchRow, permits.length),
+    ...toBatch(
+      batchRow,
+      permits.map((p) => p.permit_no),
+    ),
     permits: permits.map((p) => ({
       id: p.id,
       permitNo: p.permit_no,
@@ -405,7 +423,12 @@ router.post('/', async (req, res) => {
   })
 
   const row = await batchesQuery().where('b.id', batchId).first()
-  res.status(201).json(toBatch(row as BatchRow, permitIdList.length))
+  res.status(201).json(
+    toBatch(
+      row as BatchRow,
+      permits.map((p) => p.permit_no as string),
+    ),
+  )
 })
 
 router.post('/:id/results', async (req, res) => {
@@ -439,7 +462,17 @@ router.post('/:id/results', async (req, res) => {
     return
   }
 
+  // A permit can have more than one item (melting it can reveal more than
+  // one mineral) but every item must belong to one of this batch's own
+  // permits - not just any permit in the system.
+  const batchPermitIds = new Set(
+    (await db('refinery_batch_permits').where({ batch_id: req.params.id }).select('permit_id')).map(
+      (r) => r.permit_id as string,
+    ),
+  )
+
   type ParsedItem = {
+    permitId: string
     mineralTypeId: string
     meltedWeightGrams: number
     purityPercent: number
@@ -451,6 +484,11 @@ router.post('/:id/results', async (req, res) => {
 
   for (const raw of itemList) {
     const item = raw as Record<string, unknown>
+    const permitId = item.permitId
+    if (typeof permitId !== 'string' || !permitId.trim() || !batchPermitIds.has(permitId)) {
+      res.status(400).json({ message: 'Each item must belong to one of this batch\'s own permits' })
+      return
+    }
     const mineralTypeId = item.mineralTypeId
     if (typeof mineralTypeId !== 'string' || !mineralTypeId.trim()) {
       res.status(400).json({ message: 'Each item requires a mineral type' })
@@ -490,6 +528,7 @@ router.post('/:id/results', async (req, res) => {
     const totalValue = fineWeight * price
 
     parsedItems.push({
+      permitId,
       mineralTypeId,
       meltedWeightGrams: melted,
       purityPercent: purity,
@@ -520,6 +559,7 @@ router.post('/:id/results', async (req, res) => {
       parsedItems.map((i) => ({
         id: nextId(),
         result_id: result.id,
+        permit_id: i.permitId,
         mineral_type_id: i.mineralTypeId,
         melted_weight_grams: i.meltedWeightGrams,
         purity_percent: i.purityPercent,

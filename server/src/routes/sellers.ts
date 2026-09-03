@@ -54,7 +54,7 @@ interface SellerBody {
   bankAccounts?: unknown
 }
 
-function sellersQuery() {
+export function sellersQuery() {
   return db<SellerRow>('sellers as s')
     .leftJoin('regions as r', 's.region_id', 'r.id')
     .leftJoin('districts as d', 's.district_id', 'd.id')
@@ -77,7 +77,7 @@ function sellersQuery() {
     )
 }
 
-function toSeller(row: SellerRow, bankAccounts: BankAccountRow[]) {
+export function toSeller(row: SellerRow, bankAccounts: BankAccountRow[]) {
   return {
     id: row.id,
     name: row.name,

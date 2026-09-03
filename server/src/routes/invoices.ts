@@ -1,5 +1,4 @@
 import { Router } from 'express'
-import { postLedgerEntry } from '../lib/ledger.js'
 import { db } from '../lib/knex.js'
 
 const router = Router()
@@ -65,47 +64,6 @@ router.get('/', async (req, res) => {
   }
   const rows = await query.orderBy('i.created_at', 'desc')
   res.json(rows.map(toInvoice))
-})
-
-/**
- * Pays an invoice - posts the offsetting DEBIT ledger entry. Rejects if
- * already paid, which is the duplicate-payment guard.
- */
-router.post('/:id/pay', async (req, res) => {
-  const invoice = await db('invoices').where({ id: req.params.id }).first()
-  if (!invoice) {
-    res.status(404).json({ message: 'Invoice not found' })
-    return
-  }
-  if (invoice.status === 'paid') {
-    res.status(409).json({ message: 'This invoice has already been paid' })
-    return
-  }
-
-  const { paidDate, paymentReference } = req.body ?? {}
-  if (typeof paidDate !== 'string' || !paidDate.trim() || Number.isNaN(Date.parse(paidDate))) {
-    res.status(400).json({ message: 'A valid payment date is required' })
-    return
-  }
-
-  await db.transaction(async (trx) => {
-    await trx('invoices').where({ id: req.params.id }).update({
-      status: 'paid',
-      paid_date: paidDate,
-      payment_reference: typeof paymentReference === 'string' && paymentReference.trim() ? paymentReference.trim() : null,
-    })
-    await postLedgerEntry(trx, {
-      sellerId: invoice.seller_id,
-      transactionDate: paidDate,
-      description: `${invoice.invoice_type === 'prepayment' ? 'Prepayment' : 'Standard'} invoice ${invoice.invoice_no} paid`,
-      reference: invoice.invoice_no,
-      amountDr: Number(invoice.amount_tzs),
-      invoiceId: invoice.id,
-    })
-  })
-
-  const row = await invoicesQuery().where('i.id', req.params.id).first()
-  res.json(toInvoice(row as InvoiceRow))
 })
 
 export default router

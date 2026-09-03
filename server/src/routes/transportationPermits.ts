@@ -237,6 +237,18 @@ async function validatePermitFields(body: Record<string, unknown>, res: Response
     res.status(400).json({ message: 'Net weight (kg) must be a positive number' })
     return null
   }
+  const hasGrossWeight = grossWeightKg !== undefined && grossWeightKg !== null && grossWeightKg !== ''
+  if (hasGrossWeight) {
+    const grossWeight = Number(grossWeightKg)
+    if (!Number.isFinite(grossWeight) || grossWeight <= 0) {
+      res.status(400).json({ message: 'Gross weight (kg) must be a positive number' })
+      return null
+    }
+    if (netWeight > grossWeight) {
+      res.status(400).json({ message: 'Net weight cannot exceed the gross weight' })
+      return null
+    }
+  }
   if (typeof mineralTypeId !== 'string' || !mineralTypeId.trim()) {
     res.status(400).json({ message: 'Mineral type is required' })
     return null
@@ -535,12 +547,20 @@ router.post('/', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   const permit = await db('transportation_permits').where({ id: req.params.id }).first()
-  if (!permit || (isMarketScoped(req) && permit.mineral_market_id !== req.user!.mineralMarketId)) {
+  if (!permit || permitOutOfScope(req, permit)) {
     res.status(404).json({ message: 'Permit not found' })
     return
   }
-  if (!(req.user?.roles ?? []).includes('Market Registrar')) {
-    res.status(403).json({ message: 'Only Market Registrar staff can edit a permit' })
+  // Whoever can register gold can edit their own registration too, as
+  // long as it hasn't moved yet - same three roles POST / accepts.
+  const roles = req.user?.roles ?? []
+  const isMarketRegistrar = roles.includes('Market Registrar')
+  const isLsmOfficer = roles.includes('LSM Officer')
+  const isRefineryRegistrar = isRefineryRegistrarScoped(req)
+  if (!isMarketRegistrar && !isLsmOfficer && !isRefineryRegistrar) {
+    res.status(403).json({
+      message: 'Only Market Registrar, Refinery Registrar, or LSM Officer staff can edit a permit',
+    })
     return
   }
   if (permit.status !== 'in_transit') {
@@ -558,8 +578,25 @@ router.put('/:id', async (req, res) => {
     return
   }
 
-  const validated = await validatePermitFields(req.body ?? {}, res)
+  // Same as POST / - a Refinery Registrar's gold never leaves their own
+  // refinery, so the destination is forced server-side rather than
+  // trusting the edit payload.
+  const body = { ...(req.body ?? {}) }
+  if (isRefineryRegistrar) {
+    body.destinationType = 'refinery'
+    body.refineryId = req.user!.refineryId
+  }
+
+  const validated = await validatePermitFields(body, res)
   if (!validated) return
+
+  // An LSM Officer can only ever be editing their own seller's permit
+  // (permitOutOfScope already enforced that above) - this additionally
+  // blocks them from reassigning it to a different seller in the edit.
+  if (isLsmOfficer && validated.seller.id !== req.user!.lsmSellerId) {
+    res.status(403).json({ message: 'LSM Officers can only edit permits for their own LSM seller' })
+    return
+  }
 
   await db('transportation_permits').where({ id: req.params.id }).update(validated.fields)
 

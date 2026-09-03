@@ -1,10 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Router } from 'express'
+import type { Knex } from 'knex'
 import multer from 'multer'
 import { nextId } from '../lib/db.js'
 import { postLedgerEntry } from '../lib/ledger.js'
 import { db } from '../lib/knex.js'
+import { createPaymentInstruction } from './paymentInstructions.js'
+import { permitsQuery, toPermit } from './transportationPermits.js'
+import { sellersQuery, toSeller } from './sellers.js'
 
 const router = Router()
 
@@ -75,6 +79,7 @@ interface AgreementRow {
   bank_name: string
   branch_name: string
   account_no: string
+  account_holder_name: string
   to_region: string | null
   total_value_words: string | null
   declaration_date: string | null
@@ -101,6 +106,13 @@ interface AgreementRow {
   payment_paid_date: string | null
   payment_reference: string | null
   payment_paid_by: string | null
+  settlement_invoice_id: string | null
+  settlement_invoice_no: string | null
+  settlement_amount_tzs: string | null
+  settlement_status: string | null
+  settlement_instruction_status: string | null
+  settlement_external_reference: string | null
+  settlement_paid_date: string | null
 }
 
 function agreementsQuery() {
@@ -113,12 +125,17 @@ function agreementsQuery() {
     .join('refinery_batches as b', 'res.batch_id', 'b.id')
     .join('refineries as r', 'b.refinery_id', 'r.id')
     .leftJoin('agreement_payments as pay', 'pay.agreement_id', 'a.id')
+    .leftJoin('invoices as settle', function (this: Knex.JoinClause) {
+      this.on('settle.agreement_id', '=', 'a.id').andOnVal('settle.invoice_type', '=', 'standard')
+    })
+    .leftJoin('payment_instructions as spi', 'spi.invoice_id', 'settle.id')
     .select(
       'a.*',
       's.name as seller_name',
       'bk.name as bank_name',
       'bb.name as branch_name',
       'sba.account_no',
+      'sba.account_holder_name',
       'res.fine_weight_grams',
       'res.purity_percent',
       'res.total_value_tzs',
@@ -130,6 +147,13 @@ function agreementsQuery() {
       'pay.paid_date as payment_paid_date',
       'pay.payment_reference as payment_reference',
       'pay.paid_by as payment_paid_by',
+      'settle.id as settlement_invoice_id',
+      'settle.invoice_no as settlement_invoice_no',
+      'settle.amount_tzs as settlement_amount_tzs',
+      'settle.status as settlement_status',
+      'spi.status as settlement_instruction_status',
+      'spi.external_reference as settlement_external_reference',
+      'spi.paid_date as settlement_paid_date',
     )
 }
 
@@ -145,6 +169,7 @@ function toAgreement(row: AgreementRow) {
       bankName: row.bank_name,
       branchName: row.branch_name,
       accountNo: row.account_no,
+      accountHolderName: row.account_holder_name,
     },
     batchId: row.batch_id,
     batchRef: row.batch_ref,
@@ -171,6 +196,20 @@ function toAgreement(row: AgreementRow) {
           paidDate: row.payment_paid_date,
           paymentReference: row.payment_reference,
           paidBy: row.payment_paid_by,
+        }
+      : null,
+    settlementInvoice: row.settlement_invoice_id
+      ? {
+          invoiceNo: row.settlement_invoice_no,
+          amountTzs: Number(row.settlement_amount_tzs),
+          status: row.settlement_status,
+          paymentInstruction: row.settlement_instruction_status
+            ? {
+                status: row.settlement_instruction_status,
+                externalReference: row.settlement_external_reference,
+                paidDate: row.settlement_paid_date,
+              }
+            : null,
         }
       : null,
     createdAt: row.created_at,
@@ -221,6 +260,76 @@ router.get('/:id', async (req, res) => {
   }
   const approvalsByAgreement = await getApprovalsByAgreement([row.id])
   res.json({ ...toAgreement(row), approvals: approvalsByAgreement.get(row.id) ?? [] })
+})
+
+/**
+ * Everything needed to render the three print-ready documents (Gold
+ * Purchase Agreement, receiving/assay receipts, and the underlying
+ * transportation permits) from live data - assembled here so the print
+ * pages don't have to stitch together several separate fetches.
+ */
+router.get('/:id/documents', async (req, res) => {
+  const row = await agreementsQuery().where('a.id', req.params.id).first()
+  if (!row) {
+    res.status(404).json({ message: 'Gold purchase agreement not found' })
+    return
+  }
+
+  const batch = await db('refinery_batches').where({ id: row.batch_id }).first()
+
+  const [sellerRow, refinery, result, mineralItemRows, batchPermitRows] = await Promise.all([
+    sellersQuery().where('s.id', row.seller_id).first(),
+    db('refineries').where({ id: batch.refinery_id }).first(),
+    db('refinery_results').where({ id: row.result_id }).select('result_date').first(),
+    db('refinery_result_items as i')
+      .join('mineral_types as mt', 'i.mineral_type_id', 'mt.id')
+      .where('i.result_id', row.result_id)
+      .select(
+        'mt.name as mineral_type_name',
+        'i.melted_weight_grams',
+        'i.purity_percent',
+        'i.price_per_gram_tzs',
+        'i.fine_weight_grams',
+        'i.total_value_tzs',
+      ),
+    db('refinery_batch_permits').where({ batch_id: row.batch_id }).select('permit_id'),
+  ])
+
+  const permitRows = batchPermitRows.length
+    ? await permitsQuery().whereIn(
+        'p.id',
+        batchPermitRows.map((r) => r.permit_id as string),
+      )
+    : []
+
+  res.json({
+    agreement: { ...toAgreement(row), approvals: [] },
+    resultDate: result.result_date as string,
+    seller: toSeller(sellerRow!, []),
+    refinery: refinery
+      ? { id: refinery.id, name: refinery.name, address: refinery.address, phone: refinery.phone, email: refinery.email }
+      : null,
+    batch: {
+      id: batch.id,
+      batchRef: batch.batch_ref,
+      reference: batch.reference,
+      receivedAt: batch.received_at,
+      receivedTime: batch.received_time,
+      receivedWeightGrams: Number(batch.received_weight_grams),
+      broughtByName: batch.brought_by_name,
+      witnessName: batch.witness_name,
+      refineryRepresentativeName: batch.refinery_representative_name,
+    },
+    mineralItems: mineralItemRows.map((r) => ({
+      mineralTypeName: r.mineral_type_name as string,
+      meltedWeightGrams: Number(r.melted_weight_grams),
+      purityPercent: Number(r.purity_percent),
+      pricePerGramTzs: r.price_per_gram_tzs === null ? null : Number(r.price_per_gram_tzs),
+      fineWeightGrams: Number(r.fine_weight_grams),
+      totalValueTzs: r.total_value_tzs === null ? null : Number(r.total_value_tzs),
+    })),
+    permits: permitRows.map(toPermit),
+  })
 })
 
 router.post('/', async (req, res) => {
@@ -276,8 +385,6 @@ router.post('/', async (req, res) => {
 
   const batch = await db('refinery_batches').where({ id: result.batch_id }).first()
   const sellerId = batch.seller_id
-  const seller = await db('sellers').where({ id: sellerId }).first()
-  const isLsmSeller = seller?.seller_type === 'LSM'
 
   const bankAccount = await db('seller_bank_accounts').where({ id: sellerBankAccountId }).first()
   if (!bankAccount || bankAccount.seller_id !== sellerId) {
@@ -329,20 +436,9 @@ router.post('/', async (req, res) => {
       { id: nextId(), agreement_id: agreement.id, step: 'verifier1', required_role: 'Verifier1' },
       { id: nextId(), agreement_id: agreement.id, step: 'final', required_role: finalRole },
     ])
-    // Every agreement is a creditor obligation from the moment it's
-    // raised. LSM sellers are the exception: their credit is posted when
-    // the standard invoice is generated (alongside the prepayment being
-    // applied against it), not here - otherwise the full value would be
-    // credited twice.
-    if (!isLsmSeller) {
-      await postLedgerEntry(trx, {
-        sellerId,
-        transactionDate: now.toISOString().slice(0, 10),
-        description: `Gold Purchase Agreement ${agreement.agreement_no} raised`,
-        reference: agreement.agreement_no,
-        amountCr: Number(result.total_value_tzs),
-      })
-    }
+    // No ledger entry here - the seller is only credited once this
+    // agreement clears final approval (see settleAgreement, called from
+    // POST /:id/approvals/final/approve), not merely on being raised.
   })
 
   const row = await agreementsQuery().where('a.id', agreement.id).first()
@@ -351,10 +447,119 @@ router.post('/', async (req, res) => {
 })
 
 /**
+ * Runs once an agreement clears final approval: raises the settlement
+ * invoice for the confirmed value and posts its CREDIT. For an LSM
+ * seller, also applies (DEBITs) whatever prepayment was already raised
+ * for the matching consignment - the two postings telescope to the
+ * correct net regardless of whether that prepayment has itself been paid
+ * yet. Whatever remains (`net`) is what actually still needs to be
+ * disbursed:
+ *  - net > 0: a payment_instructions row is created for that net amount
+ *    (never the invoice's full amount - see the plan notes on why the
+ *    LSM top-up case must not double-count the prepayment).
+ *  - net <= 0: nothing left to pay (or the seller was overpaid, which is
+ *    a refund matter surfaced by the existing LSM over/under-payment
+ *    report, not a new outgoing payment) - the invoice is marked paid
+ *    immediately and the caller should move the agreement straight to
+ *    payment_completed.
+ */
+async function settleAgreement(
+  trx: Knex.Transaction,
+  agreement: { id: string; agreement_no: string; seller_id: string; seller_bank_account_id: string; result_id: string },
+  totalValueTzs: number,
+  sellerType: 'ASM' | 'LSM',
+): Promise<{ settledImmediately: boolean }> {
+  const now = new Date()
+  const today = now.toISOString().slice(0, 10)
+  const invoiceId = nextId()
+  const invoiceNo = `STD-${agreement.agreement_no}`
+
+  let prepaymentInvoice: { id: string; invoice_no: string; amount_tzs: string } | undefined
+  if (sellerType === 'LSM') {
+    const result = await trx('refinery_results').where({ id: agreement.result_id }).first()
+    const batchPermits = await trx('refinery_batch_permits').where({ batch_id: result.batch_id }).select('permit_id')
+    const consignment = batchPermits.length
+      ? await trx('lsm_consignments')
+          .whereIn(
+            'permit_id',
+            batchPermits.map((p) => p.permit_id),
+          )
+          .where({ seller_id: agreement.seller_id })
+          .first()
+      : undefined
+    if (consignment) {
+      prepaymentInvoice = await trx('invoices')
+        .where({ consignment_id: consignment.id, invoice_type: 'prepayment' })
+        .first()
+    }
+  }
+
+  await trx('invoices').insert({
+    id: invoiceId,
+    invoice_no: invoiceNo,
+    seller_id: agreement.seller_id,
+    invoice_type: 'standard',
+    agreement_id: agreement.id,
+    applied_to_invoice_id: prepaymentInvoice?.id ?? null,
+    amount_tzs: totalValueTzs,
+    status: 'unpaid',
+    created_at: now,
+  })
+  await postLedgerEntry(trx, {
+    sellerId: agreement.seller_id,
+    transactionDate: today,
+    description: `Settlement invoice ${invoiceNo} raised (confirmed value)`,
+    reference: invoiceNo,
+    amountCr: totalValueTzs,
+    invoiceId,
+  })
+
+  let net = totalValueTzs
+  if (prepaymentInvoice) {
+    const prepaymentAmount = Number(prepaymentInvoice.amount_tzs)
+    await postLedgerEntry(trx, {
+      sellerId: agreement.seller_id,
+      transactionDate: today,
+      description: `Prepayment ${prepaymentInvoice.invoice_no} applied against settlement invoice ${invoiceNo}`,
+      reference: prepaymentInvoice.invoice_no,
+      amountDr: prepaymentAmount,
+      invoiceId: prepaymentInvoice.id,
+    })
+    net = totalValueTzs - prepaymentAmount
+  }
+
+  if (net <= 0) {
+    await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_date: today })
+    return { settledImmediately: true }
+  }
+
+  const bankAccount = await trx('seller_bank_accounts as sba')
+    .join('bank_branches as bb', 'sba.bank_branch_id', 'bb.id')
+    .join('banks as bk', 'bb.bank_id', 'bk.id')
+    .where('sba.id', agreement.seller_bank_account_id)
+    .select('bk.name as bank_name', 'bb.name as branch_name', 'sba.account_no', 'sba.account_holder_name')
+    .first()
+
+  await createPaymentInstruction(trx, {
+    invoiceId,
+    sellerId: agreement.seller_id,
+    amountTzs: net,
+    bankAccount: {
+      bankName: bankAccount.bank_name,
+      branchName: bankAccount.branch_name,
+      accountNo: bankAccount.account_no,
+      accountHolderName: bankAccount.account_holder_name,
+    },
+  })
+
+  return { settledImmediately: false }
+}
+
+/**
  * Maker-checker-approver payment chain: gfo -> verifier1 -> final (routed
  * to Verifier2/Verifier3/Deputy Governor EFP by the agreement's TZS value,
- * fixed at creation time). Approving the last step reaching processing_payment
- * is what unlocks POST /:id/pay.
+ * fixed at creation time). Reaching processing_payment (or, if nothing
+ * remains owed, payment_completed directly) is what runs settleAgreement.
  */
 router.post('/:id/approvals/:step/approve', async (req, res) => {
   const { id, step } = req.params
@@ -415,6 +620,21 @@ router.post('/:id/approvals/:step/approve', async (req, res) => {
         nextStage = 'processing_payment'
       }
     }
+
+    if (nextStage === 'processing_payment') {
+      const result = await trx('refinery_results').where({ id: agreement.result_id }).first()
+      const seller = await trx('sellers').where({ id: agreement.seller_id }).first()
+      const { settledImmediately } = await settleAgreement(
+        trx,
+        agreement,
+        Number(result.total_value_tzs),
+        seller.seller_type,
+      )
+      if (settledImmediately) {
+        nextStage = 'payment_completed'
+      }
+    }
+
     if (nextStage) {
       await trx('gold_purchase_agreements').where({ id }).update({ stage: nextStage, updated_at: now })
     }
@@ -423,153 +643,6 @@ router.post('/:id/approvals/:step/approve', async (req, res) => {
   const row = await agreementsQuery().where('a.id', id).first()
   const approvalsByAgreement = await getApprovalsByAgreement([id])
   res.json({ ...toAgreement(row as AgreementRow), approvals: approvalsByAgreement.get(id) ?? [] })
-})
-
-/**
- * Pay Seller: records the actual payment made against an agreement and
- * moves it from processing_payment to payment_completed in one step.
- */
-router.post('/:id/pay', async (req, res) => {
-  const agreement = await db('gold_purchase_agreements').where({ id: req.params.id }).first()
-  if (!agreement) {
-    res.status(404).json({ message: 'Gold purchase agreement not found' })
-    return
-  }
-  if (agreement.stage !== 'processing_payment') {
-    res.status(400).json({ message: 'This agreement must be at the processing_payment stage before it can be paid' })
-    return
-  }
-  const existingPayment = await db('agreement_payments').where({ agreement_id: req.params.id }).first()
-  if (existingPayment) {
-    res.status(409).json({ message: 'A payment has already been recorded for this agreement' })
-    return
-  }
-
-  const { amountTzs, paidDate, paymentReference, paidBy, notes } = req.body ?? {}
-  const amount = Number(amountTzs)
-  if (!Number.isFinite(amount) || amount <= 0) {
-    res.status(400).json({ message: 'Amount (TZS) must be a positive number' })
-    return
-  }
-  if (typeof paidDate !== 'string' || !paidDate.trim() || Number.isNaN(Date.parse(paidDate))) {
-    res.status(400).json({ message: 'A valid payment date is required' })
-    return
-  }
-
-  await db.transaction(async (trx) => {
-    await trx('agreement_payments').insert({
-      id: nextId(),
-      agreement_id: req.params.id,
-      amount_tzs: amount,
-      paid_date: paidDate,
-      payment_reference: typeof paymentReference === 'string' && paymentReference.trim() ? paymentReference.trim() : null,
-      paid_by: typeof paidBy === 'string' && paidBy.trim() ? paidBy.trim() : null,
-      notes: typeof notes === 'string' && notes.trim() ? notes.trim() : null,
-      created_at: new Date(),
-    })
-    await trx('gold_purchase_agreements')
-      .where({ id: req.params.id })
-      .update({ stage: 'payment_completed', updated_at: new Date() })
-    await postLedgerEntry(trx, {
-      sellerId: agreement.seller_id,
-      transactionDate: paidDate,
-      description: `Payment made for agreement ${agreement.agreement_no}`,
-      reference: agreement.agreement_no,
-      amountDr: amount,
-    })
-  })
-
-  const row = await agreementsQuery().where('a.id', req.params.id).first()
-  const approvalsByAgreement = await getApprovalsByAgreement([req.params.id])
-  res.json({ ...toAgreement(row as AgreementRow), approvals: approvalsByAgreement.get(req.params.id) ?? [] })
-})
-
-/**
- * LSM only: raises the standard invoice (100% of the confirmed value) for
- * an agreement, linked via applied_to_invoice_id to the prepayment
- * invoice from the same consignment/permit - and posts both the standard
- * invoice's own CREDIT and the prepayment-applied DEBIT in one
- * transaction, landing the running balance on the correct top-up owed (or
- * refund due, if the confirmed value came in under the declared one).
- */
-router.post('/:id/generate-standard-invoice', async (req, res) => {
-  const agreement = await db('gold_purchase_agreements').where({ id: req.params.id }).first()
-  if (!agreement) {
-    res.status(404).json({ message: 'Gold purchase agreement not found' })
-    return
-  }
-
-  const seller = await db('sellers').where({ id: agreement.seller_id }).first()
-  if (!seller || seller.seller_type !== 'LSM') {
-    res.status(400).json({ message: 'Standard invoices only apply to LSM sellers' })
-    return
-  }
-
-  const existingStandard = await db('invoices')
-    .where({ agreement_id: agreement.id, invoice_type: 'standard' })
-    .first()
-  if (existingStandard) {
-    res.status(409).json({ message: 'A standard invoice has already been generated for this agreement' })
-    return
-  }
-
-  const result = await db('refinery_results').where({ id: agreement.result_id }).first()
-  const batchPermits = await db('refinery_batch_permits')
-    .where({ batch_id: result.batch_id })
-    .select('permit_id')
-  const consignment = await db('lsm_consignments')
-    .whereIn('permit_id', batchPermits.map((p) => p.permit_id))
-    .where({ seller_id: agreement.seller_id })
-    .first()
-  if (!consignment) {
-    res.status(400).json({ message: 'No LSM consignment was found for this agreement' })
-    return
-  }
-  const prepaymentInvoice = await db('invoices')
-    .where({ consignment_id: consignment.id, invoice_type: 'prepayment' })
-    .first()
-  if (!prepaymentInvoice) {
-    res.status(400).json({ message: 'No prepayment invoice was found for this consignment' })
-    return
-  }
-
-  const totalValue = Number(result.total_value_tzs)
-  const now = new Date()
-  const today = now.toISOString().slice(0, 10)
-  const invoiceId = nextId()
-  const invoiceNo = `STD-${agreement.agreement_no}`
-
-  await db.transaction(async (trx) => {
-    await trx('invoices').insert({
-      id: invoiceId,
-      invoice_no: invoiceNo,
-      seller_id: agreement.seller_id,
-      invoice_type: 'standard',
-      agreement_id: agreement.id,
-      applied_to_invoice_id: prepaymentInvoice.id,
-      amount_tzs: totalValue,
-      status: 'unpaid',
-      created_at: now,
-    })
-    await postLedgerEntry(trx, {
-      sellerId: agreement.seller_id,
-      transactionDate: today,
-      description: `Standard invoice ${invoiceNo} raised (confirmed value)`,
-      reference: invoiceNo,
-      amountCr: totalValue,
-      invoiceId,
-    })
-    await postLedgerEntry(trx, {
-      sellerId: agreement.seller_id,
-      transactionDate: today,
-      description: `Prepayment ${prepaymentInvoice.invoice_no} applied against standard invoice ${invoiceNo}`,
-      reference: prepaymentInvoice.invoice_no,
-      amountDr: Number(prepaymentInvoice.amount_tzs),
-      invoiceId: prepaymentInvoice.id,
-    })
-  })
-
-  res.status(201).json({ id: invoiceId, invoiceNo, amountTzs: totalValue })
 })
 
 /** Uploads (or replaces) the scanned/signed copy of the agreement. */

@@ -9,7 +9,6 @@ import {
   approveAgreementStep,
   downloadAgreementAttachment,
   getGoldPurchaseAgreement,
-  payAgreement,
   uploadAgreementAttachment,
   type AgreementApproval,
   type ApprovalStep,
@@ -124,104 +123,6 @@ function ApprovalChain({
       </ul>
       {error && <p className="mt-4 text-sm font-medium text-red-600">{error}</p>}
     </div>
-  )
-}
-
-function PaySellerForm({
-  agreement,
-  onPaid,
-}: {
-  agreement: GoldPurchaseAgreement
-  onPaid: (updated: GoldPurchaseAgreement) => void
-}) {
-  const [amountTzs, setAmountTzs] = useState(agreement.totalValueTzs?.toString() ?? '')
-  const [paidDate, setPaidDate] = useState(new Date().toISOString().slice(0, 10))
-  const [paymentReference, setPaymentReference] = useState('')
-  const [paidBy, setPaidBy] = useState('')
-  const [notes, setNotes] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault()
-    setError(null)
-    setSubmitting(true)
-    try {
-      const updated = await payAgreement(agreement.id, { amountTzs, paidDate, paymentReference, paidBy, notes })
-      onPaid(updated)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to record payment')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <form onSubmit={handleSubmit} className="mt-6 rounded-md border border-gold-500 bg-gold-100 p-4">
-      <h3 className="text-sm font-semibold text-navy-900">Pay seller</h3>
-      <p className="mt-1 text-xs text-ink-muted">
-        Records the actual payment made to {agreement.sellerName} and completes this agreement.
-      </p>
-      <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor="amountTzs" className={labelClass}>
-            Amount (TZS)
-          </label>
-          <input
-            id="amountTzs"
-            type="number"
-            step="0.01"
-            min="0"
-            value={amountTzs}
-            onChange={(e) => setAmountTzs(e.target.value)}
-            required
-            className={inputClass}
-          />
-        </div>
-        <div>
-          <label htmlFor="paidDate" className={labelClass}>
-            Payment date
-          </label>
-          <input
-            id="paidDate"
-            type="date"
-            value={paidDate}
-            onChange={(e) => setPaidDate(e.target.value)}
-            required
-            className={inputClass}
-          />
-        </div>
-        <div>
-          <label htmlFor="paymentReference" className={labelClass}>
-            Payment reference
-          </label>
-          <input
-            id="paymentReference"
-            value={paymentReference}
-            onChange={(e) => setPaymentReference(e.target.value)}
-            className={inputClass}
-          />
-        </div>
-        <div>
-          <label htmlFor="paidBy" className={labelClass}>
-            Paid by
-          </label>
-          <input id="paidBy" value={paidBy} onChange={(e) => setPaidBy(e.target.value)} className={inputClass} />
-        </div>
-        <div className="sm:col-span-2">
-          <label htmlFor="notes" className={labelClass}>
-            Notes
-          </label>
-          <input id="notes" value={notes} onChange={(e) => setNotes(e.target.value)} className={inputClass} />
-        </div>
-      </div>
-
-      {error && <p className="mt-3 text-sm font-medium text-red-600">{error}</p>}
-
-      <Button type="submit" disabled={submitting} className="mt-4">
-        {submitting ? 'Paying…' : 'Pay seller'}
-      </Button>
-    </form>
   )
 }
 
@@ -356,14 +257,65 @@ export function AgreementDetail() {
       />
 
       <div className="mb-8 rounded-md border border-border bg-surface p-6 shadow-sm">
+        <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-ink-muted">Documents</h2>
+        <p className="mb-4 text-sm text-ink-muted">
+          Generated from the current agreement data - open any of these any time, they always reflect the latest
+          fields.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          <a
+            href={`/processes/agreements/${agreement.id}/print/gpa`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center justify-center gap-2 rounded-sm border border-navy-800 px-4 py-2 text-sm font-semibold text-navy-800 transition-colors hover:bg-navy-800 hover:text-white"
+          >
+            Gold Purchase Agreement
+          </a>
+          <a
+            href={`/processes/agreements/${agreement.id}/print/receipts`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center justify-center gap-2 rounded-sm border border-navy-800 px-4 py-2 text-sm font-semibold text-navy-800 transition-colors hover:bg-navy-800 hover:text-white"
+          >
+            Receiving &amp; Assay Receipts
+          </a>
+          <a
+            href={`/processes/agreements/${agreement.id}/print/permits`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center justify-center gap-2 rounded-sm border border-navy-800 px-4 py-2 text-sm font-semibold text-navy-800 transition-colors hover:bg-navy-800 hover:text-white"
+          >
+            Transportation Permits
+          </a>
+        </div>
+      </div>
+
+      <div className="mb-8 rounded-md border border-border bg-surface p-6 shadow-sm">
         <h2 className="mb-5 text-sm font-semibold uppercase tracking-wide text-ink-muted">Progress</h2>
         <StageTracker stage={agreement.stage} />
 
-        {agreement.stage === 'payment_completed' && agreement.payment && (
+        {agreement.stage === 'payment_completed' && (
           <div className="mt-6 rounded-md bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
-            {agreement.sellerName}'s account has been credited TZS {formatTzs(agreement.payment.amountTzs)} on{' '}
-            {agreement.payment.paidDate}
-            {agreement.payment.paymentReference && <> (ref. {agreement.payment.paymentReference})</>}.
+            {agreement.payment ? (
+              <>
+                {agreement.sellerName}'s account has been credited TZS {formatTzs(agreement.payment.amountTzs)} on{' '}
+                {agreement.payment.paidDate}
+                {agreement.payment.paymentReference && <> (ref. {agreement.payment.paymentReference})</>}.
+              </>
+            ) : agreement.settlementInvoice?.paymentInstruction ? (
+              <>
+                {agreement.sellerName}'s account has been debited via the external payment system
+                {agreement.settlementInvoice.paymentInstruction.paidDate && (
+                  <> on {agreement.settlementInvoice.paymentInstruction.paidDate}</>
+                )}
+                {agreement.settlementInvoice.paymentInstruction.externalReference && (
+                  <> (ref. {agreement.settlementInvoice.paymentInstruction.externalReference})</>
+                )}
+                .
+              </>
+            ) : (
+              <>Settlement complete - no further payment was owed after the prepayment already made.</>
+            )}
           </div>
         )}
 
@@ -373,12 +325,6 @@ export function AgreementDetail() {
       <AttachmentPanel agreement={agreement} onUploaded={setAgreement} />
 
       <ApprovalChain agreement={agreement} onApproved={setAgreement} />
-
-      {agreement.stage === 'processing_payment' && (
-        <div className="mb-8">
-          <PaySellerForm agreement={agreement} onPaid={setAgreement} />
-        </div>
-      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="rounded-md border border-border bg-surface p-6 shadow-sm">
@@ -410,13 +356,58 @@ export function AgreementDetail() {
             <dd className="text-right font-medium text-navy-900">{agreement.bankAccount.branchName}</dd>
             <dt className="text-ink-muted">Account no.</dt>
             <dd className="text-right font-medium text-navy-900">{agreement.bankAccount.accountNo}</dd>
-            {agreement.payment && (
-              <>
-                <dt className="text-ink-muted">Paid by</dt>
-                <dd className="text-right font-medium text-navy-900">{agreement.payment.paidBy ?? '—'}</dd>
-              </>
-            )}
           </dl>
+        </div>
+
+        <div className="rounded-md border border-border bg-surface p-6 shadow-sm">
+          <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-ink-muted">Settlement</h2>
+          {!agreement.settlementInvoice ? (
+            <p className="text-sm text-ink-muted">
+              Not yet raised - happens automatically once final approval completes.
+            </p>
+          ) : (
+            <dl className="grid grid-cols-2 gap-y-3 text-sm">
+              <dt className="text-ink-muted">Settlement invoice</dt>
+              <dd className="text-right font-medium text-navy-900">{agreement.settlementInvoice.invoiceNo}</dd>
+              <dt className="text-ink-muted">Amount</dt>
+              <dd className="text-right font-medium text-navy-900">
+                TZS {formatTzs(agreement.settlementInvoice.amountTzs)}
+              </dd>
+              <dt className="text-ink-muted">Invoice status</dt>
+              <dd className="text-right font-medium capitalize text-navy-900">{agreement.settlementInvoice.status}</dd>
+              {agreement.settlementInvoice.paymentInstruction ? (
+                <>
+                  <dt className="text-ink-muted">Payment instruction</dt>
+                  <dd className="text-right font-medium capitalize text-navy-900">
+                    {agreement.settlementInvoice.paymentInstruction.status}
+                  </dd>
+                  {agreement.settlementInvoice.paymentInstruction.externalReference && (
+                    <>
+                      <dt className="text-ink-muted">External reference</dt>
+                      <dd className="text-right font-medium text-navy-900">
+                        {agreement.settlementInvoice.paymentInstruction.externalReference}
+                      </dd>
+                    </>
+                  )}
+                  {agreement.settlementInvoice.paymentInstruction.paidDate && (
+                    <>
+                      <dt className="text-ink-muted">Paid date</dt>
+                      <dd className="text-right font-medium text-navy-900">
+                        {agreement.settlementInvoice.paymentInstruction.paidDate}
+                      </dd>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <dt className="text-ink-muted">Payment instruction</dt>
+                  <dd className="text-right font-medium text-navy-900">
+                    None needed - fully covered by the prepayment already made.
+                  </dd>
+                </>
+              )}
+            </dl>
+          )}
         </div>
 
         <div className="rounded-md border border-border bg-surface p-6 shadow-sm">

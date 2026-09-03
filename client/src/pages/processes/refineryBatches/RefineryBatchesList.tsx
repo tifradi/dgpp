@@ -22,7 +22,7 @@ export function RefineryBatchesList() {
   const filteredBatches = useMemo(
     () =>
       batches.filter((b) =>
-        matchesSearch(search, b.batchRef, b.reference, b.sellerName, b.refineryName, b.status, b.receivedAt),
+        matchesSearch(search, b.batchRef, b.reference, b.sellerName, b.refineryName, b.status, b.receivedAt, ...b.permitNos),
       ),
     [batches, search],
   )
@@ -48,7 +48,11 @@ export function RefineryBatchesList() {
       {error && <p className="mb-4 text-sm font-medium text-red-600">{error}</p>}
 
       <div className="mb-4">
-        <SearchInput value={search} onChange={setSearch} placeholder="Search by receipt no., reference, seller, or refinery…" />
+        <SearchInput
+          value={search}
+          onChange={setSearch}
+          placeholder="Search by receipt no., reference, seller, refinery, or permit no…"
+        />
       </div>
 
       <div className="overflow-x-auto rounded-md border border-border bg-surface shadow-sm">
@@ -75,7 +79,18 @@ export function RefineryBatchesList() {
                 <td className="px-4 py-3 font-semibold text-navy-900">{b.batchRef}</td>
                 <td className="px-4 py-3 text-ink-muted">{b.sellerName}</td>
                 <td className="px-4 py-3 text-ink-muted">{b.refineryName}</td>
-                <td className="px-4 py-3 text-ink-muted">{b.permitCount}</td>
+                <td className="px-4 py-3 text-xs text-ink-muted">
+                  {b.permitNos.length === 0 ? (
+                    '—'
+                  ) : (
+                    <>
+                      {b.permitNos.slice(0, 2).join(', ')}
+                      {b.permitNos.length > 2 && (
+                        <span className="text-ink-muted"> +{b.permitNos.length - 2} more</span>
+                      )}
+                    </>
+                  )}
+                </td>
                 <td className="px-4 py-3 text-ink-muted">{b.receivedWeightGrams.toLocaleString()} g</td>
                 <td className="px-4 py-3 text-ink-muted">{b.receivedAt}</td>
                 <td className="px-4 py-3">

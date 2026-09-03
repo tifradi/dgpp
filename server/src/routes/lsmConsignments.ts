@@ -3,6 +3,7 @@ import { nextId } from '../lib/db.js'
 import { postLedgerEntry } from '../lib/ledger.js'
 import { db } from '../lib/knex.js'
 import { hasGlobalAccess } from '../lib/scope.js'
+import { createPaymentInstruction } from './paymentInstructions.js'
 
 const router = Router()
 
@@ -128,6 +129,28 @@ router.post('/', async (req, res) => {
     return
   }
 
+  // The prepayment now goes through the same payment-instructions
+  // interface table as GPA settlements - a bank account to snapshot is a
+  // hard prerequisite, not optional.
+  const bankAccounts = await db('seller_bank_accounts as sba')
+    .join('bank_branches as bb', 'sba.bank_branch_id', 'bb.id')
+    .join('banks as bk', 'bb.bank_id', 'bk.id')
+    .where('sba.seller_id', req.user.lsmSellerId)
+    .select(
+      'sba.is_primary',
+      'bk.name as bank_name',
+      'bb.name as branch_name',
+      'sba.account_no',
+      'sba.account_holder_name',
+    )
+  const bankAccount = bankAccounts.find((a) => a.is_primary) ?? (bankAccounts.length === 1 ? bankAccounts[0] : undefined)
+  if (!bankAccount) {
+    res.status(400).json({
+      message: 'Your LSM seller has no primary bank account on file - add one before recording a consignment',
+    })
+    return
+  }
+
   const totalValue = price * weight
   const prepaymentAmount = Math.round(totalValue * PREPAYMENT_RATE * 100) / 100
   const now = new Date()
@@ -163,6 +186,17 @@ router.post('/', async (req, res) => {
       reference: invoiceNo,
       amountCr: prepaymentAmount,
       invoiceId,
+    })
+    await createPaymentInstruction(trx, {
+      invoiceId,
+      sellerId: req.user!.lsmSellerId as string,
+      amountTzs: prepaymentAmount,
+      bankAccount: {
+        bankName: bankAccount.bank_name,
+        branchName: bankAccount.branch_name,
+        accountNo: bankAccount.account_no,
+        accountHolderName: bankAccount.account_holder_name,
+      },
     })
   })
 

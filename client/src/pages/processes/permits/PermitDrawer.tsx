@@ -158,7 +158,8 @@ function DetailView({ permit, canEdit, onEdit }: { permit: TransportationPermit;
 
       {!canEdit && permit.status === 'in_transit' && (
         <p className="mb-4 rounded-md border border-dashed border-gold-500 bg-gold-100 px-4 py-3 text-sm text-navy-900">
-          You don't hold the <strong>Market Registrar</strong> role for this permit's market, so it's view-only here.
+          You don't hold the registering role (<strong>Market Registrar</strong>, <strong>LSM Officer</strong>, or{' '}
+          <strong>Refinery Registrar</strong>) for this permit, so it's view-only here.
         </p>
       )}
       {permit.status !== 'in_transit' && (
@@ -230,6 +231,10 @@ function EditForm({
   onSaved: (updated: TransportationPermit) => void
   onCancel: () => void
 }) {
+  const { user } = useAuth()
+  const isLsmOfficer = (user?.roles ?? []).includes('LSM Officer')
+  const isRefineryRegistrar = (user?.roles ?? []).includes('Refinery Registrar')
+
   const [permitNo, setPermitNo] = useState(permit.permitNo)
   const [sellerId, setSellerId] = useState(permit.sellerId)
   const [mineralTypeId, setMineralTypeId] = useState(permit.mineralTypeId)
@@ -281,6 +286,10 @@ function EditForm({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
+    if (grossWeightKg && Number(netWeightKg) > Number(grossWeightKg)) {
+      setError('Net weight cannot exceed the gross weight.')
+      return
+    }
     setSubmitting(true)
     try {
       const updated = await updateTransportationPermit(permit.id, {
@@ -327,7 +336,13 @@ function EditForm({
       </div>
       <div>
         <label className={labelClass}>Permit granted to</label>
-        <select value={sellerId} onChange={(e) => setSellerId(e.target.value)} required className={inputClass}>
+        <select
+          value={sellerId}
+          onChange={(e) => setSellerId(e.target.value)}
+          required
+          disabled={isLsmOfficer}
+          className={inputClass}
+        >
           <option value="">Select a seller…</option>
           {sellers.map((s) => (
             <option key={s.id} value={s.id}>
@@ -486,6 +501,7 @@ function EditForm({
             setRefineryId('')
             setDestinationSellerId('')
           }}
+          disabled={isRefineryRegistrar}
           className={inputClass}
         >
           <option value="refinery">Refinery</option>
@@ -495,7 +511,13 @@ function EditForm({
       {destinationType === 'refinery' ? (
         <div>
           <label className={labelClass}>Destination refinery</label>
-          <select value={refineryId} onChange={(e) => setRefineryId(e.target.value)} required className={inputClass}>
+          <select
+            value={refineryId}
+            onChange={(e) => setRefineryId(e.target.value)}
+            required
+            disabled={isRefineryRegistrar}
+            className={inputClass}
+          >
             <option value="">Select a refinery…</option>
             {refineries.map((r) => (
               <option key={r.id} value={r.id}>
@@ -613,12 +635,16 @@ export function PermitDrawer({
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load permit'))
   }, [permitId])
 
+  const roles = user?.roles ?? []
+  const canEditAsMarketRegistrar =
+    roles.includes('Market Registrar') && !!user?.mineralMarketId && user.mineralMarketId === permit?.mineralMarketId
+  const canEditAsLsmOfficer = roles.includes('LSM Officer') && !!user?.lsmSellerId && user.lsmSellerId === permit?.sellerId
+  const canEditAsRefineryRegistrar =
+    roles.includes('Refinery Registrar') && !!user?.refineryId && user.refineryId === permit?.refineryId
   const canEdit =
     !!permit &&
     permit.status === 'in_transit' &&
-    (user?.roles ?? []).includes('Market Registrar') &&
-    !!user?.mineralMarketId &&
-    user.mineralMarketId === permit.mineralMarketId
+    (canEditAsMarketRegistrar || canEditAsLsmOfficer || canEditAsRefineryRegistrar)
 
   return (
     <Drawer open={permitId !== null} onClose={onClose} title={permit ? permit.permitNo : 'Permit'}>

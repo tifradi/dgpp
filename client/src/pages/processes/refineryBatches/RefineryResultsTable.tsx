@@ -1,9 +1,28 @@
 import { Fragment } from 'react'
-import type { RefineryResult } from '../../../lib/api'
+import type { RefineryResult, RefineryResultItem } from '../../../lib/api'
 
 function formatTzs(amount: number | null): string {
   if (amount === null) return '—'
   return new Intl.NumberFormat('en-TZ', { maximumFractionDigits: 0 }).format(amount)
+}
+
+interface DisplayItem {
+  item: RefineryResultItem
+  permitRowStart: boolean
+  permitRowSpan: number
+}
+
+/** Groups consecutive items sharing the same permit so the "Permit No." cell can be row-spanned across them - items from before this feature (permitId null) each get their own single-row group. */
+function withPermitGroups(items: RefineryResultItem[]): DisplayItem[] {
+  return items.map((item, i) => {
+    const isNewGroup = i === 0 || item.permitId === null || item.permitId !== items[i - 1].permitId
+    if (!isNewGroup) return { item, permitRowStart: false, permitRowSpan: 0 }
+    let span = 1
+    if (item.permitId !== null) {
+      while (i + span < items.length && items[i + span].permitId === item.permitId) span++
+    }
+    return { item, permitRowStart: true, permitRowSpan: span }
+  })
 }
 
 export function RefineryResultsTable({ results }: { results: RefineryResult[] }) {
@@ -18,6 +37,7 @@ export function RefineryResultsTable({ results }: { results: RefineryResult[] })
           <tr>
             <th className="px-3 py-2 font-medium">Result date</th>
             <th className="px-3 py-2 font-medium">Decision</th>
+            <th className="px-3 py-2 font-medium">Permit No.</th>
             <th className="px-3 py-2 font-medium">Mineral</th>
             <th className="px-3 py-2 font-medium">Melted (g)</th>
             <th className="px-3 py-2 font-medium">Purity %</th>
@@ -27,9 +47,11 @@ export function RefineryResultsTable({ results }: { results: RefineryResult[] })
           </tr>
         </thead>
         <tbody>
-          {results.map((r) => (
+          {results.map((r) => {
+            const displayItems = withPermitGroups(r.items)
+            return (
             <Fragment key={r.id}>
-              {r.items.map((item, itemIndex) => (
+              {displayItems.map(({ item, permitRowStart, permitRowSpan }, itemIndex) => (
                 <tr key={item.id} className="odd:bg-surface even:bg-surface-alt">
                   {itemIndex === 0 && (
                     <>
@@ -46,6 +68,14 @@ export function RefineryResultsTable({ results }: { results: RefineryResult[] })
                         </span>
                       </td>
                     </>
+                  )}
+                  {permitRowStart && (
+                    <td
+                      className={`px-3 py-2 align-top font-medium text-navy-900 ${itemIndex === 0 ? 'border-t-2 border-border' : ''}`}
+                      rowSpan={permitRowSpan}
+                    >
+                      {item.permitNo ?? '—'}
+                    </td>
                   )}
                   <td className={`px-3 py-2 font-medium text-navy-900 ${itemIndex === 0 ? 'border-t-2 border-border' : ''}`}>
                     {item.mineralTypeName}
@@ -69,13 +99,14 @@ export function RefineryResultsTable({ results }: { results: RefineryResult[] })
               ))}
               {r.notes && (
                 <tr className="bg-surface-alt">
-                  <td colSpan={8} className="px-3 py-1.5 text-xs text-ink-muted">
+                  <td colSpan={9} className="px-3 py-1.5 text-xs text-ink-muted">
                     Notes: {r.notes}
                   </td>
                 </tr>
               )}
             </Fragment>
-          ))}
+            )
+          })}
         </tbody>
       </table>
     </div>

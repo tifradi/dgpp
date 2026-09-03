@@ -1,11 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { PageHeader } from '../../../components/ui/PageHeader'
 import { Button } from '../../../components/ui/Button'
 import { useAuth } from '../../../context/AuthContext'
 import {
   createRefineryResult,
-  generateStandardInvoice,
   getMineralPrices,
   getMineralTypes,
   getRefineryBatch,
@@ -68,8 +67,25 @@ function blankRow(): ItemFormRow {
   }
 }
 
-function initialRows(receivedMinerals: { id: string; name: string }[]): ItemFormRow[] {
-  return receivedMinerals.length > 0 ? receivedMinerals.map((m) => receivedRow(m.id, m.name)) : [blankRow()]
+interface PermitGroup {
+  permitId: string
+  permitNo: string
+  rows: ItemFormRow[]
+}
+
+interface ResultFormPermit {
+  id: string
+  permitNo: string
+  mineralTypeId: string
+  mineralTypeName: string
+}
+
+function initialGroups(permits: ResultFormPermit[]): PermitGroup[] {
+  return permits.map((p) => ({
+    permitId: p.id,
+    permitNo: p.permitNo,
+    rows: [receivedRow(p.mineralTypeId, p.mineralTypeName)],
+  }))
 }
 
 function rowFineWeight(row: ItemFormRow): number | null {
@@ -100,21 +116,23 @@ async function lookupPrice(mineralTypeId: string, date: string): Promise<{ price
 function ResultForm({
   batchId,
   resultCount,
-  receivedMinerals,
+  permits,
   onRecorded,
 }: {
   batchId: string
   resultCount: number
-  receivedMinerals: { id: string; name: string }[]
+  permits: ResultFormPermit[]
   onRecorded: () => void
 }) {
   const [mineralTypes, setMineralTypes] = useState<MineralType[]>([])
-  const [rows, setRows] = useState<ItemFormRow[]>(() => initialRows(receivedMinerals))
+  const [groups, setGroups] = useState<PermitGroup[]>(() => initialGroups(permits))
   const [decision, setDecision] = useState<'agreed' | 'disputed'>('agreed')
   const [resultDate, setResultDate] = useState(new Date().toISOString().slice(0, 10))
   const [notes, setNotes] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  const rows = groups.flatMap((g) => g.rows)
 
   useEffect(() => {
     getMineralTypes()
@@ -132,8 +150,13 @@ function ResultForm({
     mineralIds.forEach((mineralTypeId) => {
       lookupPrice(mineralTypeId, resultDate).then(({ price, resolved }) => {
         if (cancelled) return
-        setRows((prev) =>
-          prev.map((r) => (r.mineralTypeId === mineralTypeId ? { ...r, pricePerGramTzs: price, priceResolved: resolved } : r)),
+        setGroups((prev) =>
+          prev.map((g) => ({
+            ...g,
+            rows: g.rows.map((r) =>
+              r.mineralTypeId === mineralTypeId ? { ...r, pricePerGramTzs: price, priceResolved: resolved } : r,
+            ),
+          })),
         )
       })
     })
@@ -143,22 +166,28 @@ function ResultForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally excludes rows to avoid refetching on every keystroke
   }, [resultDate])
 
-  function updateRow(key: number, patch: Partial<ItemFormRow>) {
-    setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)))
+  function updateRow(permitId: string, key: number, patch: Partial<ItemFormRow>) {
+    setGroups((prev) =>
+      prev.map((g) =>
+        g.permitId === permitId ? { ...g, rows: g.rows.map((r) => (r.key === key ? { ...r, ...patch } : r)) } : g,
+      ),
+    )
   }
 
-  async function handleMineralChange(key: number, mineralTypeId: string) {
-    updateRow(key, { mineralTypeId, pricePerGramTzs: '', priceResolved: false })
+  async function handleMineralChange(permitId: string, key: number, mineralTypeId: string) {
+    updateRow(permitId, key, { mineralTypeId, pricePerGramTzs: '', priceResolved: false })
     const { price, resolved } = await lookupPrice(mineralTypeId, resultDate)
-    updateRow(key, { pricePerGramTzs: price, priceResolved: resolved })
+    updateRow(permitId, key, { pricePerGramTzs: price, priceResolved: resolved })
   }
 
-  function addRow() {
-    setRows((prev) => [...prev, blankRow()])
+  function addRow(permitId: string) {
+    setGroups((prev) => prev.map((g) => (g.permitId === permitId ? { ...g, rows: [...g.rows, blankRow()] } : g)))
   }
 
-  function removeRow(key: number) {
-    setRows((prev) => prev.filter((r) => r.key !== key))
+  function removeRow(permitId: string, key: number) {
+    setGroups((prev) =>
+      prev.map((g) => (g.permitId === permitId ? { ...g, rows: g.rows.filter((r) => r.key !== key) } : g)),
+    )
   }
 
   const totalValuePayable = rows.reduce((sum, r) => sum + (rowTotalValue(r) ?? 0), 0)
@@ -179,14 +208,17 @@ function ResultForm({
         decision,
         resultDate,
         notes,
-        items: rows.map((r) => ({
-          mineralTypeId: r.mineralTypeId,
-          meltedWeightGrams: r.meltedWeightGrams,
-          purityPercent: r.purityPercent,
-        })),
+        items: groups.flatMap((g) =>
+          g.rows.map((r) => ({
+            permitId: g.permitId,
+            mineralTypeId: r.mineralTypeId,
+            meltedWeightGrams: r.meltedWeightGrams,
+            purityPercent: r.purityPercent,
+          })),
+        ),
       })
       onRecorded()
-      setRows(initialRows(receivedMinerals))
+      setGroups(initialGroups(permits))
       setNotes('')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to record refinery result')
@@ -224,6 +256,7 @@ function ResultForm({
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
             <tr>
+              <th className="px-3 py-2 font-medium">Permit No.</th>
               <th className="px-3 py-2 font-medium">Item</th>
               <th className="px-3 py-2 font-medium">Price (TZS/g)</th>
               <th className="px-3 py-2 font-medium">After melting (g)</th>
@@ -234,85 +267,108 @@ function ResultForm({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => {
-              const fine = rowFineWeight(row)
-              const total = rowTotalValue(row)
-              return (
-                <tr key={row.key} className="odd:bg-surface even:bg-surface-alt">
-                  <td className="px-3 py-2">
-                    {row.mineralLocked ? (
-                      <div>
-                        <span className="font-medium text-navy-900">{row.mineralTypeName}</span>
-                        <p className="text-xs text-ink-muted">As received</p>
-                      </div>
-                    ) : (
-                      <select
-                        value={row.mineralTypeId}
-                        onChange={(e) => handleMineralChange(row.key, e.target.value)}
-                        required
-                        className={inputClass}
-                      >
-                        <option value="">Select…</option>
-                        {mineralTypes.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.name}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </td>
-                  <td className="px-3 py-2">
-                    {!row.mineralTypeId ? (
-                      <span className="text-ink-muted">—</span>
-                    ) : row.priceResolved ? (
-                      <span className="font-medium text-navy-900">{formatTzs(Number(row.pricePerGramTzs))}</span>
-                    ) : (
-                      <span className="text-xs font-medium text-red-600">No price on file</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2">
-                    <input
-                      type="number"
-                      step="0.0001"
-                      min="0"
-                      value={row.meltedWeightGrams}
-                      onChange={(e) => updateRow(row.key, { meltedWeightGrams: e.target.value })}
-                      required
-                      className={inputClass}
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    <input
-                      type="number"
-                      step="0.001"
-                      min="0"
-                      max="100"
-                      value={row.purityPercent}
-                      onChange={(e) => updateRow(row.key, { purityPercent: e.target.value })}
-                      required
-                      className={inputClass}
-                    />
-                  </td>
-                  <td className="px-3 py-2 text-ink-muted">{fine === null ? '—' : fine.toLocaleString()}</td>
-                  <td className="px-3 py-2 text-ink-muted">{total === null ? '—' : formatTzs(total)}</td>
-                  <td className="px-3 py-2 text-right">
-                    {!row.mineralLocked && (
-                      <button
-                        type="button"
-                        onClick={() => removeRow(row.key)}
-                        className="font-semibold text-navy-700 hover:text-gold-600"
-                      >
-                        Remove
-                      </button>
-                    )}
+            {groups.map((group) => (
+              <Fragment key={group.permitId}>
+                {group.rows.map((row, rowIndex) => {
+                  const fine = rowFineWeight(row)
+                  const total = rowTotalValue(row)
+                  return (
+                    <tr key={row.key} className="odd:bg-surface even:bg-surface-alt">
+                      {rowIndex === 0 && (
+                        <td
+                          rowSpan={group.rows.length + 1}
+                          className="border-r border-border px-3 py-2 align-top font-medium text-navy-900"
+                        >
+                          {group.permitNo}
+                        </td>
+                      )}
+                      <td className="px-3 py-2">
+                        {row.mineralLocked ? (
+                          <div>
+                            <span className="font-medium text-navy-900">{row.mineralTypeName}</span>
+                            <p className="text-xs text-ink-muted">As received</p>
+                          </div>
+                        ) : (
+                          <select
+                            value={row.mineralTypeId}
+                            onChange={(e) => handleMineralChange(group.permitId, row.key, e.target.value)}
+                            required
+                            className={inputClass}
+                          >
+                            <option value="">Select…</option>
+                            {mineralTypes.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                      <td className="px-3 py-2">
+                        {!row.mineralTypeId ? (
+                          <span className="text-ink-muted">—</span>
+                        ) : row.priceResolved ? (
+                          <span className="font-medium text-navy-900">{formatTzs(Number(row.pricePerGramTzs))}</span>
+                        ) : (
+                          <span className="text-xs font-medium text-red-600">No price on file</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2">
+                        <input
+                          type="number"
+                          step="0.0001"
+                          min="0"
+                          value={row.meltedWeightGrams}
+                          onChange={(e) => updateRow(group.permitId, row.key, { meltedWeightGrams: e.target.value })}
+                          required
+                          className={inputClass}
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <input
+                          type="number"
+                          step="0.001"
+                          min="0"
+                          max="100"
+                          value={row.purityPercent}
+                          onChange={(e) => updateRow(group.permitId, row.key, { purityPercent: e.target.value })}
+                          required
+                          className={inputClass}
+                        />
+                      </td>
+                      <td className="px-3 py-2 text-ink-muted">{fine === null ? '—' : fine.toLocaleString()}</td>
+                      <td className="px-3 py-2 text-ink-muted">{total === null ? '—' : formatTzs(total)}</td>
+                      <td className="px-3 py-2 text-right">
+                        {!row.mineralLocked && (
+                          <button
+                            type="button"
+                            onClick={() => removeRow(group.permitId, row.key)}
+                            className="font-semibold text-navy-700 hover:text-gold-600"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+                <tr key={`${group.permitId}-add`} className="odd:bg-surface even:bg-surface-alt">
+                  <td colSpan={7} className="px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => addRow(group.permitId)}
+                      className="text-sm font-semibold text-navy-700 hover:text-gold-600"
+                    >
+                      + Add item
+                    </button>
                   </td>
                 </tr>
-              )
-            })}
+              </Fragment>
+            ))}
           </tbody>
           <tfoot>
             <tr className="bg-surface-alt font-semibold">
-              <td colSpan={5} className="px-3 py-2 text-right text-navy-900">
+              <td colSpan={6} className="px-3 py-2 text-right text-navy-900">
                 Total value to be paid
               </td>
               <td className="px-3 py-2 text-navy-900">TZS {formatTzs(totalValuePayable)}</td>
@@ -321,10 +377,6 @@ function ResultForm({
           </tfoot>
         </table>
       </div>
-
-      <Button type="button" variant="ghost" onClick={addRow} className="mt-3">
-        + Add another item
-      </Button>
 
       <fieldset className="mt-5">
         <legend className={labelClass}>Seller decision</legend>
@@ -372,22 +424,6 @@ export function RefineryBatchDetail() {
   const navigate = useNavigate()
   const [batch, setBatch] = useState<BatchDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [generatingFor, setGeneratingFor] = useState<string | null>(null)
-  const [generatedInvoiceNo, setGeneratedInvoiceNo] = useState<string | null>(null)
-
-  async function handleGenerateStandardInvoice(agreementId: string) {
-    setGeneratingFor(agreementId)
-    setError(null)
-    try {
-      const invoice = await generateStandardInvoice(agreementId)
-      setGeneratedInvoiceNo(invoice.invoiceNo)
-      load()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to generate standard invoice')
-    } finally {
-      setGeneratingFor(null)
-    }
-  }
 
   function load() {
     if (!id) return
@@ -473,13 +509,6 @@ export function RefineryBatchDetail() {
         <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-ink-muted">Refinery results</h2>
         <RefineryResultsTable results={batch.results} />
 
-        {generatedInvoiceNo && (
-          <div className="mt-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-            Standard invoice <strong>{generatedInvoiceNo}</strong> was raised, applied against the seller's
-            prepayment.
-          </div>
-        )}
-
         {batch.results.some((r) => r.decision === 'agreed' && !r.hasAgreement) && (
           <div className="mt-4 flex flex-col gap-2">
             {batch.results
@@ -499,30 +528,6 @@ export function RefineryBatchDetail() {
               ))}
           </div>
         )}
-
-        {batch.sellerType === 'LSM' &&
-          batch.results.some((r) => r.hasAgreement && !r.hasStandardInvoice) && (
-            <div className="mt-4 flex flex-col gap-2">
-              {batch.results
-                .filter((r) => r.hasAgreement && !r.hasStandardInvoice)
-                .map((r) => (
-                  <div
-                    key={r.id}
-                    className="flex items-center justify-between rounded-md border border-dashed border-navy-300 bg-navy-50 px-4 py-3"
-                  >
-                    <p className="text-sm text-navy-900">
-                      Result from {r.resultDate} has an agreement but no standard invoice yet.
-                    </p>
-                    <Button
-                      disabled={generatingFor === r.agreementId}
-                      onClick={() => r.agreementId && handleGenerateStandardInvoice(r.agreementId)}
-                    >
-                      {generatingFor === r.agreementId ? 'Generating…' : 'Generate standard invoice'}
-                    </Button>
-                  </div>
-                ))}
-            </div>
-          )}
       </div>
 
       {batch.status !== 'agreed' &&
@@ -530,9 +535,7 @@ export function RefineryBatchDetail() {
           <ResultForm
             batchId={batch.id}
             resultCount={batch.results.length}
-            receivedMinerals={Array.from(
-              new Map(batch.permits.map((p) => [p.mineralTypeId, { id: p.mineralTypeId, name: p.mineralTypeName }])).values(),
-            )}
+            permits={batch.permits}
             onRecorded={load}
           />
         ) : (

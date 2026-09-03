@@ -129,6 +129,10 @@ export function PermitNew() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
+    if (grossWeightKg && Number(netWeightKg) > Number(grossWeightKg)) {
+      setError('Net weight cannot exceed the gross weight.')
+      return
+    }
     setSubmitting(true)
     try {
       const permit = await createPermit({

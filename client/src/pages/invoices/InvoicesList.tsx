@@ -1,15 +1,8 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { SearchInput } from '../../components/ui/SearchInput'
-import {
-  getInvoices,
-  payInvoice,
-  type Invoice,
-  type InvoiceStatus,
-  type InvoiceType,
-} from '../../lib/api'
+import { getInvoices, type Invoice, type InvoiceStatus, type InvoiceType } from '../../lib/api'
 import { matchesSearch } from '../../lib/search'
 
 const inputClass =
@@ -17,49 +10,6 @@ const inputClass =
 
 function formatTzs(amount: number): string {
   return new Intl.NumberFormat('en-TZ', { maximumFractionDigits: 0 }).format(amount)
-}
-
-function PayForm({ invoice, onPaid }: { invoice: Invoice; onPaid: (updated: Invoice) => void }) {
-  const [paidDate, setPaidDate] = useState(new Date().toISOString().slice(0, 10))
-  const [paymentReference, setPaymentReference] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault()
-    setError(null)
-    setSubmitting(true)
-    try {
-      const updated = await payInvoice(invoice.id, { paidDate, paymentReference })
-      onPaid(updated)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to pay invoice')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-2">
-      <input
-        type="date"
-        value={paidDate}
-        onChange={(e) => setPaidDate(e.target.value)}
-        required
-        className={`${inputClass} w-36`}
-      />
-      <input
-        placeholder="Reference"
-        value={paymentReference}
-        onChange={(e) => setPaymentReference(e.target.value)}
-        className={`${inputClass} w-32`}
-      />
-      <Button type="submit" disabled={submitting}>
-        {submitting ? 'Paying…' : 'Pay'}
-      </Button>
-      {error && <p className="text-xs font-medium text-red-600">{error}</p>}
-    </form>
-  )
 }
 
 export function InvoicesList() {
@@ -81,10 +31,6 @@ export function InvoicesList() {
   }
 
   useEffect(load, [typeFilter, statusFilter])
-
-  function handlePaid(updated: Invoice) {
-    setInvoices((prev) => prev.map((i) => (i.id === updated.id ? updated : i)).filter((i) => !statusFilter || i.status === statusFilter))
-  }
 
   return (
     <>
@@ -131,7 +77,7 @@ export function InvoicesList() {
               <th className="px-4 py-3 font-medium">Applied to</th>
               <th className="px-4 py-3 font-medium">Amount (TZS)</th>
               <th className="px-4 py-3 font-medium">Status</th>
-              <th className="px-4 py-3 font-medium" />
+              <th className="px-4 py-3 font-medium">Payment reference</th>
             </tr>
           </thead>
           <tbody>
@@ -155,7 +101,11 @@ export function InvoicesList() {
                     {inv.status}
                   </span>
                 </td>
-                <td className="px-4 py-3">{inv.status === 'unpaid' && <PayForm invoice={inv} onPaid={handlePaid} />}</td>
+                <td className="px-4 py-3 text-ink-muted">
+                  {inv.status === 'paid'
+                    ? (inv.paymentReference ?? inv.paidDate ?? '—')
+                    : 'Awaiting payment system'}
+                </td>
               </tr>
             ))}
             {filteredInvoices.length === 0 && (

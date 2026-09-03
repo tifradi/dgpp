@@ -181,6 +181,16 @@ function CreditorsIcon() {
   )
 }
 
+function PaymentInstructionIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <rect x="3" y="6" width="18" height="12" rx="1.5" strokeLinejoin="round" />
+      <path d="M3 10h18" strokeLinecap="round" />
+      <path d="M7 14.5h4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 function ConsignmentIcon() {
   return (
     <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -253,6 +263,7 @@ const FULL_SECTIONS: NavSection[] = [
     title: 'Payments',
     items: [
       { to: '/invoices', label: 'Invoices', icon: InvoiceIcon },
+      { to: '/payment-instructions', label: 'Payment Instructions', icon: PaymentInstructionIcon },
       { to: '/creditors', label: 'Creditors', icon: CreditorsIcon },
     ],
   },
