@@ -84,7 +84,7 @@ router.post('/', async (req, res) => {
     return
   }
 
-  const { permitId, mineralTypeId, pricePerGramTzs, weightGrams } = req.body ?? {}
+  const { permitId, mineralTypeId, weightGrams } = req.body ?? {}
 
   if (typeof permitId !== 'string' || !permitId.trim()) {
     res.status(400).json({ message: 'A transportation permit is required' })
@@ -92,11 +92,6 @@ router.post('/', async (req, res) => {
   }
   if (typeof mineralTypeId !== 'string' || !mineralTypeId.trim()) {
     res.status(400).json({ message: 'Mineral type is required' })
-    return
-  }
-  const price = Number(pricePerGramTzs)
-  if (!Number.isFinite(price) || price <= 0) {
-    res.status(400).json({ message: 'Price/gram (TZS) must be a positive number' })
     return
   }
   const weight = Number(weightGrams)
@@ -128,6 +123,21 @@ router.post('/', async (req, res) => {
     res.status(409).json({ message: 'A consignment has already been recorded against this permit' })
     return
   }
+
+  // Price always comes from the mineral price list for today's date,
+  // never a figure typed in by the LSM Officer - same principle already
+  // applied to refinery results.
+  const today = new Date().toISOString().slice(0, 10)
+  const priceRow = await db('mineral_prices')
+    .where({ mineral_type_id: mineralTypeId, price_date: today })
+    .first()
+  if (!priceRow) {
+    res.status(400).json({
+      message: `No price on file for ${mineralType.name} today (${today}). Ask an administrator to set one in Mineral Prices before recording this consignment.`,
+    })
+    return
+  }
+  const price = Number(priceRow.price_per_gram_tzs)
 
   // The prepayment now goes through the same payment-instructions
   // interface table as GPA settlements - a bank account to snapshot is a
@@ -181,7 +191,7 @@ router.post('/', async (req, res) => {
     })
     await postLedgerEntry(trx, {
       sellerId: req.user!.lsmSellerId as string,
-      transactionDate: now.toISOString().slice(0, 10),
+      transactionDate: today,
       description: `Prepayment invoice raised for consignment on permit ${permit.permit_no}`,
       reference: invoiceNo,
       amountCr: prepaymentAmount,

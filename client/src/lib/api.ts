@@ -990,6 +990,14 @@ export interface SettlementInvoice {
   } | null
 }
 
+export interface PrepaymentContext {
+  invoiceNo: string
+  amountTzs: number
+  paid: boolean
+  paidDate: string | null
+  amountOwingTzs: number | null
+}
+
 export interface GoldPurchaseAgreement {
   id: string
   agreementNo: string
@@ -1017,12 +1025,29 @@ export interface GoldPurchaseAgreement {
   stage: PaymentStage
   payment: AgreementPayment | null
   settlementInvoice: SettlementInvoice | null
+  /** Only present (and non-null) for an LSM agreement that hasn't reached settlement yet - see settlementInvoice once it has. */
+  prepaymentContext?: PrepaymentContext | null
   approvals: AgreementApproval[]
   createdAt: string
 }
 
 export function getGoldPurchaseAgreements() {
   return getJson<GoldPurchaseAgreement[]>('/api/gold-purchase-agreements')
+}
+
+export interface PendingApproval {
+  id: string
+  agreementNo: string
+  sellerName: string
+  totalValueTzs: number | null
+  stage: PaymentStage
+  step: ApprovalStep
+  requiredRole: string
+}
+
+/** Agreements sitting at this user's own step in the approval chain - powers the Topbar badge and the Approvals Inbox. */
+export function getPendingApprovals() {
+  return getJson<PendingApproval[]>('/api/gold-purchase-agreements/pending-approvals')
 }
 
 export function getGoldPurchaseAgreement(id: string) {
@@ -1146,12 +1171,7 @@ export function getLsmConsignments() {
   return getJson<LsmConsignment[]>('/api/lsm-consignments')
 }
 
-export function createLsmConsignment(input: {
-  permitId: string
-  mineralTypeId: string
-  pricePerGramTzs: string
-  weightGrams: string
-}) {
+export function createLsmConsignment(input: { permitId: string; mineralTypeId: string; weightGrams: string }) {
   return postJsonAuthed<LsmConsignment>('/api/lsm-consignments', input)
 }
 
@@ -1186,6 +1206,49 @@ export function getInvoices(filter?: { sellerId?: string; status?: InvoiceStatus
   return getJson<Invoice[]>(`/api/invoices${query ? `?${query}` : ''}`)
 }
 
+export interface InvoiceRelatedInvoice {
+  invoiceNo: string
+  invoiceType: InvoiceType
+  amountTzs: number
+  status: InvoiceStatus
+}
+
+export interface InvoiceDetail extends Invoice {
+  consignment: {
+    permitNo: string
+    mineralTypeName: string
+    weightGrams: number
+    pricePerGramTzs: number
+    totalValueTzs: number
+  } | null
+  agreement: {
+    id: string
+    agreementNo: string
+    stage: PaymentStage
+    fineWeightGrams: number
+    purityPercent: number
+    totalValueTzs: number | null
+  } | null
+  /** The invoice this one was applied against (e.g. a standard invoice's underlying prepayment), if any. */
+  appliedToInvoice: InvoiceRelatedInvoice | null
+  /** The invoice that was later applied against this one (e.g. a prepayment's eventual standard invoice), if any. */
+  appliedByInvoice: InvoiceRelatedInvoice | null
+  paymentInstruction: {
+    status: PaymentInstructionStatus
+    amountTzs: number
+    bankName: string
+    branchName: string
+    accountNo: string
+    externalReference: string | null
+    paidDate: string | null
+  } | null
+}
+
+/** What makes up one invoice - the underlying consignment or agreement, any applied invoice on either side, and its payment instruction. */
+export function getInvoice(id: string) {
+  return getJson<InvoiceDetail>(`/api/invoices/${id}`)
+}
+
 // --- Payment instructions (interface table to the external payment system) ---
 
 export interface PaymentInstruction {
@@ -1217,6 +1280,19 @@ export function getPaymentInstructions(filter?: { status?: PaymentInstructionSta
   if (filter?.sellerId) params.set('sellerId', filter.sellerId)
   const query = params.toString()
   return getJson<PaymentInstruction[]>(`/api/payment-instructions${query ? `?${query}` : ''}`)
+}
+
+/**
+ * Temporary staff fallback for use until the external payment system is
+ * actually connected - lets a Payments Officer/Administrator confirm a
+ * payment by hand. Remove once every instruction is expected to close
+ * out via the real integration instead.
+ */
+export function markPaymentInstructionPaid(
+  id: string,
+  input: { paidDate: string; paymentReference: string; notes: string },
+) {
+  return postJsonAuthed<PaymentInstruction>(`/api/payment-instructions/${id}/mark-paid`, input)
 }
 
 // --- Creditors (ASM & LSM sellers) -----------------------------------------

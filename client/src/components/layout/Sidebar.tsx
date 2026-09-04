@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react'
 import { NavLink } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
-import { getNavTier } from '../../lib/navScope'
+import { getScopedTiers, hasUnrestrictedAccess, type ScopedTier } from '../../lib/navScope'
 import { GoldCoinIcon } from '../ui/GoldCoinIcon'
 
 function SellersIcon() {
@@ -181,6 +181,15 @@ function CreditorsIcon() {
   )
 }
 
+function ApprovalsIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d="M12 3.5 4.5 7v5.5c0 4.5 3.2 7.3 7.5 8.5 4.3-1.2 7.5-4 7.5-8.5V7z" strokeLinejoin="round" />
+      <path d="m9 12 2 2 4-4.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
 function PaymentInstructionIcon() {
   return (
     <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -262,6 +271,7 @@ const FULL_SECTIONS: NavSection[] = [
   {
     title: 'Payments',
     items: [
+      { to: '/approvals', label: 'Approvals Inbox', icon: ApprovalsIcon },
       { to: '/invoices', label: 'Invoices', icon: InvoiceIcon },
       { to: '/payment-instructions', label: 'Payment Instructions', icon: PaymentInstructionIcon },
       { to: '/creditors', label: 'Creditors', icon: CreditorsIcon },
@@ -269,44 +279,42 @@ const FULL_SECTIONS: NavSection[] = [
   },
 ]
 
-const MINING_COMMISSION_SECTIONS: NavSection[] = [
-  DASHBOARD_SECTION,
-  {
-    title: 'Processes',
-    items: [
-      PROCESS_ITEMS.goldRegistration,
-      PROCESS_ITEMS.refineryReceiving,
-      PROCESS_ITEMS.purchaseAgreements,
-      PROCESS_ITEMS.permitTracker,
-    ],
-  },
-]
+/** Which Processes items each scoped tier needs, in the same order they appear in FULL_SECTIONS. */
+const MASTER_PROCESS_ORDER = ['goldRegistration', 'refineryReceiving', 'purchaseAgreements', 'permitTracker', 'lsmConsignments'] as const
 
-const MARKET_SECTIONS: NavSection[] = [
-  { title: 'Processes', items: [PROCESS_ITEMS.goldRegistration, PROCESS_ITEMS.permitTracker] },
-]
+const TIER_PROCESS_KEYS: Record<ScopedTier, (typeof MASTER_PROCESS_ORDER)[number][]> = {
+  'mining-commission': ['goldRegistration', 'refineryReceiving', 'purchaseAgreements', 'permitTracker'],
+  market: ['goldRegistration', 'permitTracker'],
+  refinery: ['refineryReceiving', 'permitTracker'],
+  lsm: ['lsmConsignments', 'goldRegistration', 'permitTracker'],
+}
 
-const REFINERY_SECTIONS: NavSection[] = [
-  { title: 'Processes', items: [PROCESS_ITEMS.refineryReceiving, PROCESS_ITEMS.permitTracker] },
-]
+/** Items outside the Processes group that a tier is also allowed to reach (kept in sync with navScope.ts's prefixes). */
+const TIER_EXTRA_ITEMS: Partial<Record<ScopedTier, NavItem[]>> = {
+  refinery: [{ to: '/mineral-prices', label: 'Mineral Prices', icon: MineralPricesIcon }],
+}
 
-const LSM_SECTIONS: NavSection[] = [
-  { title: 'Processes', items: [PROCESS_ITEMS.lsmConsignments, PROCESS_ITEMS.permitTracker] },
-]
+/**
+ * A user can hold roles spanning more than one scoped tier at once (e.g.
+ * LSM Officer + Refinery Registrar) - every matching tier's items are
+ * merged into one Processes section instead of only the first tier
+ * matched, so combined roles don't silently lose half their nav.
+ */
+function buildScopedSections(tiers: ScopedTier[]): NavSection[] {
+  const neededKeys = new Set(tiers.flatMap((tier) => TIER_PROCESS_KEYS[tier]))
+  const items: NavItem[] = MASTER_PROCESS_ORDER.filter((key) => neededKeys.has(key)).map((key) => PROCESS_ITEMS[key])
+  for (const tier of tiers) items.push(...(TIER_EXTRA_ITEMS[tier] ?? []))
+
+  const sections: NavSection[] = []
+  if (tiers.includes('mining-commission')) sections.push(DASHBOARD_SECTION)
+  sections.push({ title: 'Processes', items })
+  return sections
+}
 
 export function Sidebar() {
   const { user } = useAuth()
-  const tier = getNavTier(user?.roles ?? [])
-  const sections =
-    tier === 'mining-commission'
-      ? MINING_COMMISSION_SECTIONS
-      : tier === 'market'
-        ? MARKET_SECTIONS
-        : tier === 'refinery'
-          ? REFINERY_SECTIONS
-          : tier === 'lsm'
-            ? LSM_SECTIONS
-            : FULL_SECTIONS
+  const roles = user?.roles ?? []
+  const sections = hasUnrestrictedAccess(roles) ? FULL_SECTIONS : buildScopedSections(getScopedTiers(roles))
 
   return (
     <aside className="flex h-screen w-64 shrink-0 flex-col bg-charcoal-900 text-white">

@@ -5,6 +5,7 @@ import { postLedgerEntry } from '../lib/ledger.js'
 import { db } from '../lib/knex.js'
 import { requireApiKey } from '../middleware/requireApiKey.js'
 import { requireAuth } from '../middleware/requireAuth.js'
+import { requireRole } from '../middleware/requireRole.js'
 
 const router = Router()
 
@@ -129,14 +130,66 @@ router.get('/external/pending', requireApiKey('PAYMENT_SYSTEM_API_KEY'), async (
   )
 })
 
+interface PendingInstructionRow {
+  id: string
+  invoice_id: string
+  seller_id: string
+  amount_tzs: string
+  status: string
+}
+
 /**
- * The external system reports the outcome of one instruction here. On
- * "completed" this posts the DEBIT against the instruction's own amount
- * (never the linked invoice's full amount - see the LSM top-up case in
- * the migration/plan notes, where an instruction can be less than its
- * invoice's book value) and, for a GPA settlement invoice, advances the
- * agreement to payment_completed.
+ * Shared by the external feedback endpoint and the temporary staff
+ * "mark as paid" fallback. On "completed" this posts the DEBIT against
+ * the instruction's own amount (never the linked invoice's full amount -
+ * see the LSM top-up case in the migration/plan notes, where an
+ * instruction can be less than its invoice's book value) and, for a GPA
+ * settlement invoice, advances the agreement to payment_completed.
+ * `source` only affects wording, so the ledger/feedback trail always
+ * shows whether a payment was confirmed by the real integration or by a
+ * staff member standing in for it.
  */
+async function applyPaymentInstructionFeedback(
+  instruction: PendingInstructionRow,
+  input: { status: 'completed' | 'failed'; reference: string; paidDate: string; notes: string | null; source: 'external system' | 'staff (manual fallback)' },
+): Promise<void> {
+  const now = new Date()
+
+  await db.transaction(async (trx) => {
+    await trx('payment_instructions').where({ id: instruction.id }).update({
+      status: input.status,
+      external_reference: input.reference,
+      paid_date: input.status === 'completed' ? input.paidDate : null,
+      feedback_notes: input.notes,
+      feedback_at: now,
+    })
+
+    if (input.status !== 'completed') return
+
+    const invoice = await trx('invoices').where({ id: instruction.invoice_id }).first()
+    await trx('invoices').where({ id: instruction.invoice_id }).update({
+      status: 'paid',
+      paid_date: input.paidDate,
+      payment_reference: input.reference,
+    })
+    await postLedgerEntry(trx, {
+      sellerId: instruction.seller_id,
+      transactionDate: input.paidDate,
+      description: `${invoice.invoice_type === 'prepayment' ? 'Prepayment' : 'Settlement'} invoice ${invoice.invoice_no} paid via ${input.source} (ref ${input.reference})`,
+      reference: invoice.invoice_no,
+      amountDr: Number(instruction.amount_tzs),
+      invoiceId: invoice.id,
+    })
+
+    if (invoice.invoice_type === 'standard' && invoice.agreement_id) {
+      await trx('gold_purchase_agreements')
+        .where({ id: invoice.agreement_id, stage: 'processing_payment' })
+        .update({ stage: 'payment_completed', updated_at: now })
+    }
+  })
+}
+
+/** The external system reports the outcome of one instruction here. */
 router.post('/external/:id/feedback', requireApiKey('PAYMENT_SYSTEM_API_KEY'), async (req, res) => {
   const instruction = await db('payment_instructions').where({ id: req.params.id }).first()
   if (!instruction) {
@@ -162,39 +215,55 @@ router.post('/external/:id/feedback', requireApiKey('PAYMENT_SYSTEM_API_KEY'), a
       ? paidDate.trim()
       : new Date().toISOString().slice(0, 10)
 
-  const now = new Date()
+  await applyPaymentInstructionFeedback(instruction, {
+    status,
+    reference: externalReference.trim(),
+    paidDate: resolvedPaidDate,
+    notes: typeof notes === 'string' && notes.trim() ? notes.trim() : null,
+    source: 'external system',
+  })
 
-  await db.transaction(async (trx) => {
-    await trx('payment_instructions').where({ id: req.params.id }).update({
-      status,
-      external_reference: externalReference.trim(),
-      paid_date: status === 'completed' ? resolvedPaidDate : null,
-      feedback_notes: typeof notes === 'string' && notes.trim() ? notes.trim() : null,
-      feedback_at: now,
-    })
+  const row = await instructionsQuery().where('pi.id', req.params.id).first()
+  res.json(toInstruction(row as PaymentInstructionRow))
+})
 
-    if (status !== 'completed') return
+/**
+ * Temporary staff-facing fallback for use until the external payment
+ * system is actually connected - lets a Payments Officer or
+ * Administrator confirm a payment by hand so an agreement doesn't sit
+ * stuck in processing_payment. Only marks "completed" (a payment that
+ * failed to go out is the external system's own determination to make,
+ * not something staff should invent) - remove this route once the real
+ * integration is live and every instruction is expected to be closed out
+ * via /external/:id/feedback instead.
+ */
+router.post('/:id/mark-paid', requireAuth, requireRole('Payments Officer', 'Administrator'), async (req, res) => {
+  const instruction = await db('payment_instructions').where({ id: req.params.id }).first()
+  if (!instruction) {
+    res.status(404).json({ message: 'Payment instruction not found' })
+    return
+  }
+  if (instruction.status !== 'pending') {
+    res.status(409).json({ message: 'This payment instruction has already received feedback' })
+    return
+  }
 
-    const invoice = await trx('invoices').where({ id: instruction.invoice_id }).first()
-    await trx('invoices').where({ id: instruction.invoice_id }).update({
-      status: 'paid',
-      paid_date: resolvedPaidDate,
-      payment_reference: externalReference.trim(),
-    })
-    await postLedgerEntry(trx, {
-      sellerId: instruction.seller_id,
-      transactionDate: resolvedPaidDate,
-      description: `${invoice.invoice_type === 'prepayment' ? 'Prepayment' : 'Settlement'} invoice ${invoice.invoice_no} paid via external payment system (ref ${externalReference.trim()})`,
-      reference: invoice.invoice_no,
-      amountDr: Number(instruction.amount_tzs),
-      invoiceId: invoice.id,
-    })
+  const { paidDate, paymentReference, notes } = req.body ?? {}
+  if (typeof paidDate !== 'string' || !paidDate.trim() || Number.isNaN(Date.parse(paidDate))) {
+    res.status(400).json({ message: 'A valid payment date is required' })
+    return
+  }
+  if (typeof paymentReference !== 'string' || !paymentReference.trim()) {
+    res.status(400).json({ message: 'A payment reference is required' })
+    return
+  }
 
-    if (invoice.invoice_type === 'standard' && invoice.agreement_id) {
-      await trx('gold_purchase_agreements')
-        .where({ id: invoice.agreement_id, stage: 'processing_payment' })
-        .update({ stage: 'payment_completed', updated_at: now })
-    }
+  await applyPaymentInstructionFeedback(instruction, {
+    status: 'completed',
+    reference: paymentReference.trim(),
+    paidDate: paidDate.trim(),
+    notes: typeof notes === 'string' && notes.trim() ? notes.trim() : null,
+    source: 'staff (manual fallback)',
   })
 
   const row = await instructionsQuery().where('pi.id', req.params.id).first()

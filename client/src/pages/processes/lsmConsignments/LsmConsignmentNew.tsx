@@ -5,6 +5,8 @@ import { PageHeader } from '../../../components/ui/PageHeader'
 import { useAuth } from '../../../context/AuthContext'
 import {
   createLsmConsignment,
+  getLsmConsignments,
+  getMineralPrices,
   getMineralTypes,
   getTransportationPermits,
   type MineralType,
@@ -16,6 +18,7 @@ const inputClass =
 const labelClass = 'text-sm font-medium text-ink'
 
 const PREPAYMENT_RATE = 0.95
+const today = new Date().toISOString().slice(0, 10)
 
 function formatTzs(amount: number): string {
   return new Intl.NumberFormat('en-TZ', { maximumFractionDigits: 0 }).format(amount)
@@ -28,8 +31,10 @@ export function LsmConsignmentNew() {
   const [permitId, setPermitId] = useState('')
   const [mineralTypeId, setMineralTypeId] = useState('')
   const [pricePerGramTzs, setPricePerGramTzs] = useState('')
+  const [priceResolved, setPriceResolved] = useState(false)
   const [weightGrams, setWeightGrams] = useState('')
   const [permits, setPermits] = useState<TransportationPermit[]>([])
+  const [consignedPermitIds, setConsignedPermitIds] = useState<Set<string>>(new Set())
   const [mineralTypes, setMineralTypes] = useState<MineralType[]>([])
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -38,25 +43,59 @@ export function LsmConsignmentNew() {
 
   useEffect(() => {
     if (!user?.lsmSellerId) return
-    getTransportationPermits({ sellerId: user.lsmSellerId, status: 'in_transit' })
-      .then((all) => setPermits(all.filter((p) => p.destinationType === 'refinery')))
+    Promise.all([
+      getTransportationPermits({ sellerId: user.lsmSellerId, status: 'in_transit' }),
+      getLsmConsignments(),
+    ])
+      .then(([allPermits, consignments]) => {
+        setPermits(allPermits.filter((p) => p.destinationType === 'refinery'))
+        setConsignedPermitIds(new Set(consignments.map((c) => c.permitId)))
+      })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load permits'))
     getMineralTypes()
       .then((all) => setMineralTypes(all.filter((t) => t.status === 'active')))
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load mineral types'))
   }, [user?.lsmSellerId])
 
+  // Permits that already have a consignment (and therefore a prepayment
+  // invoice) recorded against them are excluded here rather than left for
+  // the server to reject on submit - selecting one always fails with "A
+  // consignment has already been recorded against this permit".
+  const availablePermits = permits.filter((p) => !consignedPermitIds.has(p.id))
+
+  async function handleMineralChange(nextMineralTypeId: string) {
+    setMineralTypeId(nextMineralTypeId)
+    setPricePerGramTzs('')
+    setPriceResolved(false)
+    if (!nextMineralTypeId) return
+    try {
+      const prices = await getMineralPrices({ mineralTypeId: nextMineralTypeId, date: today })
+      const priceToday = prices.find((p) => p.priceDate === today)
+      if (priceToday) {
+        setPricePerGramTzs(String(priceToday.pricePerGramTzs))
+        setPriceResolved(true)
+      }
+    } catch {
+      // Leave unresolved - the "no price on file" message below covers it.
+    }
+  }
+
   const price = Number(pricePerGramTzs)
   const weight = Number(weightGrams)
-  const totalValue = Number.isFinite(price) && Number.isFinite(weight) ? price * weight : null
+  const totalValue = priceResolved && Number.isFinite(price) && Number.isFinite(weight) ? price * weight : null
   const prepaymentAmount = totalValue === null ? null : totalValue * PREPAYMENT_RATE
+  const canSubmit = priceResolved && Number.isFinite(weight) && weight > 0
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
+    if (!canSubmit) {
+      setError('A price on file for today and a weight are both required before this consignment can be recorded.')
+      return
+    }
     setSubmitting(true)
     try {
-      const consignment = await createLsmConsignment({ permitId, mineralTypeId, pricePerGramTzs, weightGrams })
+      const consignment = await createLsmConsignment({ permitId, mineralTypeId, weightGrams })
       setCreatedInvoiceNo(`PP-${consignment.permitNo}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to record consignment')
@@ -107,15 +146,17 @@ export function LsmConsignmentNew() {
             </label>
             <select id="permitId" value={permitId} onChange={(e) => setPermitId(e.target.value)} required className={inputClass}>
               <option value="">Select a permit…</option>
-              {permits.map((p) => (
+              {availablePermits.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.permitNo} &middot; {p.netWeightKg} kg &middot; to {p.refineryName}
                 </option>
               ))}
             </select>
-            {permits.length === 0 && (
+            {availablePermits.length === 0 && (
               <p className="mt-1 text-xs text-ink-muted">
-                No in-transit permits to a refinery yet. Grant one under{' '}
+                {permits.length === 0
+                  ? 'No in-transit permits to a refinery yet. Grant one under '
+                  : 'Every in-transit permit already has a consignment recorded against it. Grant a new one under '}
                 <Link to="/processes/permits/new" className="font-semibold text-navy-700 hover:text-gold-600">
                   Gold Registration
                 </Link>
@@ -130,7 +171,7 @@ export function LsmConsignmentNew() {
             <select
               id="mineralTypeId"
               value={mineralTypeId}
-              onChange={(e) => setMineralTypeId(e.target.value)}
+              onChange={(e) => handleMineralChange(e.target.value)}
               required
               className={inputClass}
             >
@@ -158,19 +199,25 @@ export function LsmConsignmentNew() {
             />
           </div>
           <div>
-            <label htmlFor="pricePerGramTzs" className={labelClass}>
-              Price/g (TZS)
-            </label>
-            <input
-              id="pricePerGramTzs"
-              type="number"
-              step="0.01"
-              min="0"
-              value={pricePerGramTzs}
-              onChange={(e) => setPricePerGramTzs(e.target.value)}
-              required
-              className={inputClass}
-            />
+            <label className={labelClass}>Price/g (TZS)</label>
+            {!mineralTypeId ? (
+              <input value="" placeholder="Select an item first" disabled readOnly className={`${inputClass} cursor-not-allowed text-ink-muted`} />
+            ) : priceResolved ? (
+              <input
+                value={formatTzs(price)}
+                disabled
+                readOnly
+                className={`${inputClass} cursor-not-allowed text-ink-muted`}
+              />
+            ) : (
+              <p className="mt-1 text-xs font-medium text-red-600">
+                No price on file for today ({today}) -{' '}
+                <Link to="/mineral-prices" className="font-semibold hover:text-gold-600">
+                  set one
+                </Link>
+                .
+              </p>
+            )}
           </div>
           <div>
             <label className={labelClass}>Total value (TZS)</label>
@@ -197,7 +244,7 @@ export function LsmConsignmentNew() {
           </p>
         )}
 
-        <Button type="submit" disabled={submitting || !canRecord} className="mt-6">
+        <Button type="submit" disabled={submitting || !canRecord || !canSubmit} className="mt-6">
           {submitting ? 'Recording…' : 'Record consignment'}
         </Button>
       </form>

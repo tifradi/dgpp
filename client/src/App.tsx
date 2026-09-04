@@ -7,6 +7,7 @@ import { Login } from './pages/Login'
 import { AdminRoleAssignments } from './pages/admin/RoleAssignments'
 import { AdminRoles } from './pages/admin/Roles'
 import { AdminUsers } from './pages/admin/Users'
+import { ApprovalsInbox } from './pages/approvals/ApprovalsInbox'
 import { BankDetail } from './pages/banks/BankDetail'
 import { BanksList } from './pages/banks/BanksList'
 import { CountriesList } from './pages/custodians/CountriesList'
@@ -84,6 +85,7 @@ function App() {
             }
           >
             <Route path="/" element={<Dashboard />} />
+            <Route path="/approvals" element={<ApprovalsInbox />} />
             <Route path="/admin/users" element={<AdminUsers />} />
             <Route path="/admin/roles" element={<AdminRoles />} />
             <Route path="/admin/role-assignments" element={<AdminRoleAssignments />} />

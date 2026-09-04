@@ -315,22 +315,58 @@ router.put('/:id', async (req, res) => {
         updated_at: now,
       })
 
-    // Bank accounts are replaced wholesale rather than diffed - simpler
-    // and the accounts themselves aren't referenced elsewhere yet.
-    await trx('seller_bank_accounts').where({ seller_id: req.params.id }).del()
-    if (accountsInput.length > 0) {
-      const hasPrimary = accountsInput.some((a) => a.isPrimary)
-      await trx('seller_bank_accounts').insert(
-        accountsInput.map((a, i) => ({
+    // Bank accounts used to be replaced wholesale (delete-all, reinsert
+    // fresh), but gold_purchase_agreements.seller_bank_account_id now
+    // references this table with ON DELETE RESTRICT - blindly deleting an
+    // account still used by an existing agreement throws an FK violation
+    // and crashes the request. Match existing rows by account_no instead,
+    // updating in place (keeping their id, and any FK reference valid)
+    // and only deleting rows that are both removed from the form and not
+    // referenced by any agreement.
+    const existingAccounts = await trx('seller_bank_accounts').where({ seller_id: req.params.id })
+    const existingByAccountNo = new Map(existingAccounts.map((a) => [a.account_no, a]))
+    const submittedAccountNos = new Set(accountsInput.map((a) => a.accountNo.trim()))
+
+    const removedAccounts = existingAccounts.filter((a) => !submittedAccountNos.has(a.account_no))
+    if (removedAccounts.length > 0) {
+      const referenced = await trx('gold_purchase_agreements')
+        .whereIn(
+          'seller_bank_account_id',
+          removedAccounts.map((a) => a.id),
+        )
+        .select('seller_bank_account_id')
+      const referencedIds = new Set(referenced.map((r) => r.seller_bank_account_id))
+      const removableIds = removedAccounts.filter((a) => !referencedIds.has(a.id)).map((a) => a.id)
+      if (removableIds.length > 0) {
+        await trx('seller_bank_accounts').whereIn('id', removableIds).del()
+      }
+      // Accounts still tied to an agreement are left in place even though
+      // they were dropped from the form - they can't be removed without
+      // also removing the agreement that references them.
+    }
+
+    const hasPrimary = accountsInput.some((a) => a.isPrimary)
+    for (const [i, a] of accountsInput.entries()) {
+      const accountNo = a.accountNo.trim()
+      const existing = existingByAccountNo.get(accountNo)
+      const isPrimary = hasPrimary ? Boolean(a.isPrimary) : i === 0
+      if (existing) {
+        await trx('seller_bank_accounts').where({ id: existing.id }).update({
+          bank_branch_id: a.bankBranchId,
+          account_holder_name: a.accountHolderName.trim(),
+          is_primary: isPrimary,
+        })
+      } else {
+        await trx('seller_bank_accounts').insert({
           id: nextId(),
           seller_id: req.params.id,
           bank_branch_id: a.bankBranchId,
-          account_no: a.accountNo.trim(),
+          account_no: accountNo,
           account_holder_name: a.accountHolderName.trim(),
-          is_primary: hasPrimary ? Boolean(a.isPrimary) : i === 0,
+          is_primary: isPrimary,
           created_at: now,
-        })),
-      )
+        })
+      }
     }
   })
 

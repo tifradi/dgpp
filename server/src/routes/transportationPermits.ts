@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Router, type Request, type Response } from 'express'
+import type { Knex } from 'knex'
 import multer from 'multer'
 import { nextId } from '../lib/db.js'
 import { db } from '../lib/knex.js'
@@ -42,11 +43,18 @@ export function permitOutOfScope(
   permit: { mineral_market_id: string | null; seller_id: string; refinery_id: string | null },
 ): boolean {
   if (hasGlobalAccess(req.user)) return false
-  if (isMarketScoped(req)) return permit.mineral_market_id !== req.user!.mineralMarketId
-  if (isLsmScoped(req)) return permit.seller_id !== req.user!.lsmSellerId
-  if (isRefineryScoped(req)) return permit.refinery_id !== req.user!.refineryId
-  if (isRefineryRegistrarScoped(req)) return permit.refinery_id !== req.user!.refineryId
-  return true
+  // A user can hold more than one of these roles at once (e.g. LSM
+  // Officer + Refinery Registrar) - in scope if ANY held role puts it in
+  // scope, not just whichever role happened to be checked first (that
+  // used to mean an unrelated held role could 404 a permit a different,
+  // equally valid role should have granted access to).
+  const inScopeChecks: boolean[] = []
+  if (isMarketScoped(req)) inScopeChecks.push(permit.mineral_market_id === req.user!.mineralMarketId)
+  if (isLsmScoped(req)) inScopeChecks.push(permit.seller_id === req.user!.lsmSellerId)
+  if (isRefineryScoped(req)) inScopeChecks.push(permit.refinery_id === req.user!.refineryId)
+  if (isRefineryRegistrarScoped(req)) inScopeChecks.push(permit.refinery_id === req.user!.refineryId)
+  if (inScopeChecks.length === 0) return true
+  return !inScopeChecks.some(Boolean)
 }
 
 const PERMIT_DOCUMENT_TYPES = ['permit', 'receipt', 'other'] as const
@@ -390,21 +398,27 @@ router.get('/', async (req, res) => {
     query = query.where('p.destination_seller_id', req.query.destinationSellerId)
   }
   if (!hasGlobalAccess(req.user)) {
-    if (isMarketScoped(req)) {
-      query = query.where('p.mineral_market_id', req.user!.mineralMarketId)
-    } else if (isLsmScoped(req)) {
-      query = query.where('p.seller_id', req.user!.lsmSellerId)
-    } else if (isRefineryScoped(req)) {
-      query = query.where('p.refinery_id', req.user!.refineryId)
-    } else if (isRefineryRegistrarScoped(req)) {
-      query = query.where('p.refinery_id', req.user!.refineryId)
-    } else {
+    // A user can hold more than one of these roles at once (e.g. LSM
+    // Officer + Refinery Registrar) - OR every applicable scope together
+    // rather than only the first one matched, so a permit visible under
+    // any held role shows up (first-match here previously meant holding
+    // an unrelated role earlier in this list could hide permits a later,
+    // equally valid role should have surfaced).
+    const scopeFilters: ((qb: Knex.QueryBuilder) => void)[] = []
+    if (isMarketScoped(req)) scopeFilters.push((qb) => qb.where('p.mineral_market_id', req.user!.mineralMarketId))
+    if (isLsmScoped(req)) scopeFilters.push((qb) => qb.where('p.seller_id', req.user!.lsmSellerId))
+    if (isRefineryScoped(req)) scopeFilters.push((qb) => qb.where('p.refinery_id', req.user!.refineryId))
+    if (isRefineryRegistrarScoped(req)) scopeFilters.push((qb) => qb.where('p.refinery_id', req.user!.refineryId))
+    if (scopeFilters.length === 0) {
       // No recognized role at all (e.g. a brand-new account with nothing
       // assigned yet) - fail closed instead of falling through to every
       // permit in the system.
       res.json([])
       return
     }
+    query = query.where((qb) => {
+      for (const filter of scopeFilters) qb.orWhere((inner) => filter(inner))
+    })
   }
   const permits = await query.orderBy('p.created_at', 'desc')
   res.json(permits.map(toPermit))
@@ -482,24 +496,33 @@ router.get('/:id/documents/:docId', async (req, res) => {
 
 router.post('/', async (req, res) => {
   const roles = req.user?.roles ?? []
-  const isMarketRegistrar = roles.includes('Market Registrar')
-  const isLsmOfficer = roles.includes('LSM Officer')
-  const isRefineryRegistrar = isRefineryRegistrarScoped(req)
-  if (!isMarketRegistrar && !isLsmOfficer && !isRefineryRegistrar) {
+  const hasMarketRole = roles.includes('Market Registrar')
+  const hasLsmRole = roles.includes('LSM Officer')
+  const hasRefineryRegistrarRole = isRefineryRegistrarScoped(req)
+  if (!hasMarketRole && !hasLsmRole && !hasRefineryRegistrarRole) {
     res.status(403).json({
       message: 'Only Market Registrar, Refinery Registrar, or LSM Officer staff can register gold and grant a permit',
     })
     return
   }
-  if (isMarketRegistrar && !req.user?.mineralMarketId) {
-    res.status(400).json({ message: 'Your account has no mineral market assigned - contact an administrator' })
-    return
-  }
-  if (isLsmOfficer && !req.user?.lsmSellerId) {
-    res.status(400).json({ message: 'Your account has no LSM seller assigned - contact an administrator' })
-    return
-  }
-  if (isRefineryRegistrar && !req.user?.refineryId) {
+
+  // A role name alone isn't enough to act on it - it needs its matching
+  // scope field too. Someone holding more than one of these roles (e.g.
+  // LSM Officer + Refinery Registrar) should still be able to register
+  // gold through whichever one IS fully configured, rather than being
+  // blocked because a different held role is missing its scope field.
+  const isMarketRegistrar = hasMarketRole && !!req.user?.mineralMarketId
+  const isLsmOfficer = hasLsmRole && !!req.user?.lsmSellerId
+  const isRefineryRegistrar = hasRefineryRegistrarRole && !!req.user?.refineryId
+  if (!isMarketRegistrar && !isLsmOfficer && !isRefineryRegistrar) {
+    if (hasMarketRole) {
+      res.status(400).json({ message: 'Your account has no mineral market assigned - contact an administrator' })
+      return
+    }
+    if (hasLsmRole) {
+      res.status(400).json({ message: 'Your account has no LSM seller assigned - contact an administrator' })
+      return
+    }
     res.status(400).json({ message: 'Your account has no refinery assigned - contact an administrator' })
     return
   }
@@ -554,15 +577,23 @@ router.put('/:id', async (req, res) => {
   // Whoever can register gold can edit their own registration too, as
   // long as it hasn't moved yet - same three roles POST / accepts.
   const roles = req.user?.roles ?? []
-  const isMarketRegistrar = roles.includes('Market Registrar')
-  const isLsmOfficer = roles.includes('LSM Officer')
-  const isRefineryRegistrar = isRefineryRegistrarScoped(req)
-  if (!isMarketRegistrar && !isLsmOfficer && !isRefineryRegistrar) {
+  const hasMarketRole = roles.includes('Market Registrar')
+  const hasLsmRole = roles.includes('LSM Officer')
+  const hasRefineryRegistrarRole = isRefineryRegistrarScoped(req)
+  if (!hasMarketRole && !hasLsmRole && !hasRefineryRegistrarRole) {
     res.status(403).json({
       message: 'Only Market Registrar, Refinery Registrar, or LSM Officer staff can edit a permit',
     })
     return
   }
+
+  // Same "usable role" reasoning as POST / - only a role with its scope
+  // field actually set should drive the destination-forcing/seller
+  // checks below, so holding another role that isn't configured doesn't
+  // block editing through a role that is. (mineral_market_id itself isn't
+  // touched on edit, so there's no isMarketRegistrar-equivalent needed here.)
+  const isLsmOfficer = hasLsmRole && !!req.user?.lsmSellerId
+  const isRefineryRegistrar = hasRefineryRegistrarRole && !!req.user?.refineryId
   if (permit.status !== 'in_transit') {
     res.status(400).json({ message: 'Only permits still in transit can be edited' })
     return

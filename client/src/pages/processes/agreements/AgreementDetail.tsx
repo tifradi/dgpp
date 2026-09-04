@@ -23,6 +23,51 @@ function formatTzs(amount: number): string {
   return new Intl.NumberFormat('en-TZ', { maximumFractionDigits: 0 }).format(amount)
 }
 
+/**
+ * Shown to a verifier reviewing an LSM agreement before it's settled, so
+ * approving it isn't the first time they learn this seller already
+ * received a 95% prepayment for the same consignment - and what's left
+ * to actually pay on top of it.
+ */
+function PrepaymentContextBanner({ context }: { context: NonNullable<GoldPurchaseAgreement['prepaymentContext']> }) {
+  const owing = context.amountOwingTzs
+  return (
+    <div className="mb-8 rounded-md border border-dashed border-gold-500 bg-gold-100 px-4 py-3 text-sm text-navy-900">
+      <p className="font-semibold">This is a top-up against an already-raised prepayment</p>
+      <p className="mt-1">
+        A 95% prepayment (invoice <strong>{context.invoiceNo}</strong>, TZS {formatTzs(context.amountTzs)}) was
+        already raised for this seller's consignment
+        {context.paid ? (
+          <>
+            {' '}
+            and has <strong>already been paid</strong>
+            {context.paidDate && <> on {context.paidDate}</>}.
+          </>
+        ) : (
+          <> and is still awaiting payment.</>
+        )}{' '}
+        Approving this agreement applies its confirmed value against that prepayment.
+      </p>
+      <p className="mt-2">
+        {owing === null ? (
+          'Amount still owing cannot be computed yet - the confirmed total value is missing.'
+        ) : owing > 0 ? (
+          <>
+            Amount still owing on top of the prepayment: <strong>TZS {formatTzs(owing)}</strong>.
+          </>
+        ) : owing < 0 ? (
+          <>
+            The prepayment exceeds the confirmed value by <strong>TZS {formatTzs(Math.abs(owing))}</strong> - an
+            overpayment, not a further payment. See the LSM over/under-payment report.
+          </>
+        ) : (
+          'The prepayment exactly covers the confirmed value - nothing further will be owed.'
+        )}
+      </p>
+    </div>
+  )
+}
+
 const APPROVAL_ORDER: ApprovalStep[] = ['gfo', 'verifier1', 'final']
 
 function stepLabel(approval: AgreementApproval): string {
@@ -323,6 +368,8 @@ export function AgreementDetail() {
       </div>
 
       <AttachmentPanel agreement={agreement} onUploaded={setAgreement} />
+
+      {agreement.prepaymentContext && <PrepaymentContextBanner context={agreement.prepaymentContext} />}
 
       <ApprovalChain agreement={agreement} onApproved={setAgreement} />
 

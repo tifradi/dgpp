@@ -232,8 +232,13 @@ function EditForm({
   onCancel: () => void
 }) {
   const { user } = useAuth()
-  const isLsmOfficer = (user?.roles ?? []).includes('LSM Officer')
-  const isRefineryRegistrar = (user?.roles ?? []).includes('Refinery Registrar')
+  // Same "usable role" reasoning as canEditAsLsmOfficer/canEditAsRefineryRegistrar
+  // below: a role name alone shouldn't lock a field unless it's actually
+  // configured, or someone holding both LSM Officer and Refinery Registrar
+  // (say) but only fully set up for one of them would get locked out of
+  // editing the fields that role should leave free.
+  const isLsmOfficer = (user?.roles ?? []).includes('LSM Officer') && !!user?.lsmSellerId
+  const isRefineryRegistrar = (user?.roles ?? []).includes('Refinery Registrar') && !!user?.refineryId
 
   const [permitNo, setPermitNo] = useState(permit.permitNo)
   const [sellerId, setSellerId] = useState(permit.sellerId)

@@ -1,8 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
+import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { SearchInput } from '../../components/ui/SearchInput'
-import { getPaymentInstructions, type PaymentInstruction, type PaymentInstructionStatus } from '../../lib/api'
+import { useAuth } from '../../context/AuthContext'
+import {
+  getPaymentInstructions,
+  markPaymentInstructionPaid,
+  type PaymentInstruction,
+  type PaymentInstructionStatus,
+} from '../../lib/api'
 import { matchesSearch } from '../../lib/search'
 
 const inputClass =
@@ -18,11 +25,77 @@ function formatTzs(amount: number): string {
   return new Intl.NumberFormat('en-TZ', { maximumFractionDigits: 0 }).format(amount)
 }
 
+function MarkPaidForm({
+  instruction,
+  onPaid,
+  onCancel,
+}: {
+  instruction: PaymentInstruction
+  onPaid: (updated: PaymentInstruction) => void
+  onCancel: () => void
+}) {
+  const [paidDate, setPaidDate] = useState(new Date().toISOString().slice(0, 10))
+  const [paymentReference, setPaymentReference] = useState('')
+  const [notes, setNotes] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    setError(null)
+    setSubmitting(true)
+    try {
+      const updated = await markPaymentInstructionPaid(instruction.id, { paidDate, paymentReference, notes })
+      onPaid(updated)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to mark as paid')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-2">
+      <input
+        type="date"
+        value={paidDate}
+        onChange={(e) => setPaidDate(e.target.value)}
+        required
+        className={`${inputClass} mt-0 w-36`}
+      />
+      <input
+        placeholder="Payment reference"
+        value={paymentReference}
+        onChange={(e) => setPaymentReference(e.target.value)}
+        required
+        className={`${inputClass} mt-0 w-40`}
+      />
+      <input
+        placeholder="Notes (optional)"
+        value={notes}
+        onChange={(e) => setNotes(e.target.value)}
+        className={`${inputClass} mt-0 w-40`}
+      />
+      <Button type="submit" disabled={submitting}>
+        {submitting ? 'Saving…' : 'Confirm'}
+      </Button>
+      <button type="button" onClick={onCancel} className="text-sm font-semibold text-ink-muted">
+        Cancel
+      </button>
+      {error && <p className="w-full text-xs font-medium text-red-600">{error}</p>}
+    </form>
+  )
+}
+
 export function PaymentInstructionsList() {
+  const { user } = useAuth()
+  const canMarkPaid = (user?.roles ?? []).some((r) => r === 'Payments Officer' || r === 'Administrator')
+
   const [instructions, setInstructions] = useState<PaymentInstruction[]>([])
   const [statusFilter, setStatusFilter] = useState<PaymentInstructionStatus | ''>('pending')
   const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [markingId, setMarkingId] = useState<string | null>(null)
 
   const filteredInstructions = useMemo(
     () =>
@@ -40,6 +113,13 @@ export function PaymentInstructionsList() {
 
   useEffect(load, [statusFilter])
 
+  function handlePaid(updated: PaymentInstruction) {
+    setMarkingId(null)
+    setInstructions((prev) =>
+      prev.map((i) => (i.id === updated.id ? updated : i)).filter((i) => !statusFilter || i.status === statusFilter),
+    )
+  }
+
   return (
     <>
       <PageHeader
@@ -51,6 +131,13 @@ export function PaymentInstructionsList() {
           </Link>
         }
       />
+
+      {canMarkPaid && (
+        <p className="mb-4 rounded-md border border-dashed border-gold-500 bg-gold-100 px-4 py-3 text-sm text-navy-900">
+          "Mark as paid" is a temporary fallback for use until the external payment system is connected - prefer
+          letting the real integration close these out once it's live.
+        </p>
+      )}
 
       <div className="mb-4 flex gap-3">
         <select
@@ -82,6 +169,7 @@ export function PaymentInstructionsList() {
               <th className="px-4 py-3 font-medium">Bank account</th>
               <th className="px-4 py-3 font-medium">Status</th>
               <th className="px-4 py-3 font-medium">External reference</th>
+              {canMarkPaid && <th className="px-4 py-3 font-medium" />}
             </tr>
           </thead>
           <tbody>
@@ -116,11 +204,27 @@ export function PaymentInstructionsList() {
                   </span>
                 </td>
                 <td className="px-4 py-3 text-ink-muted">{instr.externalReference ?? '—'}</td>
+                {canMarkPaid && (
+                  <td className="px-4 py-3">
+                    {instr.status === 'pending' &&
+                      (markingId === instr.id ? (
+                        <MarkPaidForm instruction={instr} onPaid={handlePaid} onCancel={() => setMarkingId(null)} />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setMarkingId(instr.id)}
+                          className="font-semibold text-navy-700 hover:text-gold-600"
+                        >
+                          Mark as paid
+                        </button>
+                      ))}
+                  </td>
+                )}
               </tr>
             ))}
             {filteredInstructions.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-ink-muted">
+                <td colSpan={canMarkPaid ? 8 : 7} className="px-4 py-6 text-center text-ink-muted">
                   {instructions.length === 0
                     ? 'No payment instructions found.'
                     : 'No payment instructions match your search.'}

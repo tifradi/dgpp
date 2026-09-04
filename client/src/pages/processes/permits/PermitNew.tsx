@@ -41,10 +41,19 @@ let nextDocKey = 1
 
 export function PermitNew() {
   const { user } = useAuth()
-  const isMarketRegistrar = (user?.roles ?? []).includes('Market Registrar')
-  const isLsmOfficer = (user?.roles ?? []).includes('LSM Officer')
-  const isRefineryRegistrar = (user?.roles ?? []).includes('Refinery Registrar')
-  const canRegister = isMarketRegistrar || isLsmOfficer || isRefineryRegistrar
+  const hasMarketRole = (user?.roles ?? []).includes('Market Registrar')
+  const hasLsmRole = (user?.roles ?? []).includes('LSM Officer')
+  const hasRefineryRegistrarRole = (user?.roles ?? []).includes('Refinery Registrar')
+  const canRegister = hasMarketRole || hasLsmRole || hasRefineryRegistrarRole
+  // A role name alone isn't enough to lock fields by it - it needs its
+  // matching scope field too, same "usable role" reasoning as the server.
+  // Someone holding more than one of these roles (e.g. LSM Officer +
+  // Refinery Registrar) but only fully configured for one of them should
+  // still be able to register through whichever one IS configured,
+  // rather than getting locked into a blank, disabled field by the other.
+  const isMarketRegistrar = hasMarketRole && !!user?.mineralMarketId
+  const isLsmOfficer = hasLsmRole && !!user?.lsmSellerId
+  const isRefineryRegistrar = hasRefineryRegistrarRole && !!user?.refineryId
   const lockedMarketId = isMarketRegistrar ? (user?.mineralMarketId ?? '') : ''
   const lockedSellerId = isLsmOfficer ? (user?.lsmSellerId ?? '') : ''
   const lockedRefineryId = isRefineryRegistrar ? (user?.refineryId ?? '') : ''

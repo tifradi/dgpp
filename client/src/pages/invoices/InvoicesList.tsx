@@ -4,6 +4,7 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { SearchInput } from '../../components/ui/SearchInput'
 import { getInvoices, type Invoice, type InvoiceStatus, type InvoiceType } from '../../lib/api'
 import { matchesSearch } from '../../lib/search'
+import { InvoiceDrawer } from './InvoiceDrawer'
 
 const inputClass =
   'mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 text-sm outline-none focus:border-navy-700'
@@ -18,6 +19,7 @@ export function InvoicesList() {
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | ''>('unpaid')
   const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [openInvoiceId, setOpenInvoiceId] = useState<string | null>(null)
 
   const filteredInvoices = useMemo(
     () => invoices.filter((inv) => matchesSearch(search, inv.invoiceNo, inv.sellerName, inv.appliedToInvoiceNo)),
@@ -82,10 +84,18 @@ export function InvoicesList() {
           </thead>
           <tbody>
             {filteredInvoices.map((inv, i) => (
-              <tr key={inv.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
+              <tr
+                key={inv.id}
+                onClick={() => setOpenInvoiceId(inv.id)}
+                className={`cursor-pointer hover:bg-gold-100 ${i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}`}
+              >
                 <td className="px-4 py-3 font-semibold text-navy-900">{inv.invoiceNo}</td>
                 <td className="px-4 py-3 text-ink-muted">
-                  <Link to={`/creditors/${inv.sellerId}`} className="hover:text-gold-600">
+                  <Link
+                    to={`/creditors/${inv.sellerId}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="hover:text-gold-600"
+                  >
                     {inv.sellerName}
                   </Link>
                 </td>
@@ -118,6 +128,8 @@ export function InvoicesList() {
           </tbody>
         </table>
       </div>
+
+      <InvoiceDrawer invoiceId={openInvoiceId} onClose={() => setOpenInvoiceId(null)} />
     </>
   )
 }

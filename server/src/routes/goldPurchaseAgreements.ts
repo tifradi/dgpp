@@ -75,6 +75,7 @@ interface AgreementRow {
   result_id: string
   seller_id: string
   seller_name: string
+  seller_type: 'ASM' | 'LSM'
   seller_bank_account_id: string
   bank_name: string
   branch_name: string
@@ -132,6 +133,7 @@ function agreementsQuery() {
     .select(
       'a.*',
       's.name as seller_name',
+      's.seller_type',
       'bk.name as bank_name',
       'bb.name as branch_name',
       'sba.account_no',
@@ -252,6 +254,50 @@ router.get('/eligible-results', async (_req, res) => {
   )
 })
 
+/**
+ * Agreements sitting at this user's own step in the approval chain -
+ * powers the Topbar notification badge and the Approvals Inbox page.
+ * "Next step" is always well-defined: the approve-step handler enforces
+ * gfo -> verifier1 -> final order, so exactly one step per agreement is
+ * ever awaiting action at a time.
+ */
+router.get('/pending-approvals', async (req, res) => {
+  const roles = req.user?.roles ?? []
+  if (roles.length === 0) {
+    res.json([])
+    return
+  }
+
+  const agreements = await agreementsQuery().whereIn('a.stage', ['received', 'verification'])
+  if (agreements.length === 0) {
+    res.json([])
+    return
+  }
+  const approvalsByAgreement = await getApprovalsByAgreement(agreements.map((a) => a.id))
+
+  const pending = agreements
+    .map((row) => {
+      const approvals = approvalsByAgreement.get(row.id) ?? []
+      const byStep = new Map(approvals.map((a) => [a.step, a]))
+      const nextStep = APPROVAL_STEPS.find((step) => !byStep.get(step)?.approvedAt)
+      const approval = nextStep ? byStep.get(nextStep) : undefined
+      if (!approval || !roles.includes(approval.requiredRole)) return null
+      return {
+        id: row.id,
+        agreementNo: row.agreement_no,
+        sellerName: row.seller_name,
+        totalValueTzs: row.total_value_tzs === null ? null : Number(row.total_value_tzs),
+        stage: row.stage,
+        step: nextStep,
+        requiredRole: approval.requiredRole,
+      }
+    })
+    .filter((row) => row !== null)
+    .sort((a, b) => a.agreementNo.localeCompare(b.agreementNo))
+
+  res.json(pending)
+})
+
 router.get('/:id', async (req, res) => {
   const row = await agreementsQuery().where('a.id', req.params.id).first()
   if (!row) {
@@ -259,7 +305,11 @@ router.get('/:id', async (req, res) => {
     return
   }
   const approvalsByAgreement = await getApprovalsByAgreement([row.id])
-  res.json({ ...toAgreement(row), approvals: approvalsByAgreement.get(row.id) ?? [] })
+  res.json({
+    ...toAgreement(row),
+    approvals: approvalsByAgreement.get(row.id) ?? [],
+    prepaymentContext: await buildPrepaymentContext(row),
+  })
 })
 
 /**
@@ -446,6 +496,66 @@ router.post('/', async (req, res) => {
   res.status(201).json({ ...toAgreement(row as AgreementRow), approvals: approvalsByAgreement.get(agreement.id) ?? [] })
 })
 
+interface PrepaymentInvoiceRow {
+  id: string
+  invoice_no: string
+  amount_tzs: string
+  status: string
+  paid_date: string | null
+}
+
+/**
+ * Shared by settleAgreement (the real settlement, run once at final
+ * approval) and the read-only preview surfaced on GET /:id before that -
+ * both must agree on exactly which prepayment invoice a GPA nets
+ * against, so this is the one place that lookup lives. Takes either `db`
+ * or a transaction so the preview can run outside of one.
+ */
+async function findLsmPrepaymentInvoice(
+  queryable: Knex,
+  resultId: string,
+  sellerId: string,
+): Promise<PrepaymentInvoiceRow | undefined> {
+  const result = await queryable('refinery_results').where({ id: resultId }).first()
+  const batchPermits = await queryable('refinery_batch_permits').where({ batch_id: result.batch_id }).select('permit_id')
+  if (batchPermits.length === 0) return undefined
+  const consignment = await queryable('lsm_consignments')
+    .whereIn(
+      'permit_id',
+      batchPermits.map((p) => p.permit_id),
+    )
+    .where({ seller_id: sellerId })
+    .first()
+  if (!consignment) return undefined
+  return queryable('invoices').where({ consignment_id: consignment.id, invoice_type: 'prepayment' }).first()
+}
+
+/**
+ * A read-only preview of the same prepayment-netting math settleAgreement
+ * performs at final approval, for an LSM agreement that hasn't reached
+ * that point yet - so a verifier reviewing it can already see it's
+ * applying against a 95% prepayment already raised (and, once paid,
+ * already disbursed) for this consignment, and what will still be owed
+ * on top of it. Once the real settlement exists (settlementInvoice),
+ * that's authoritative instead - callers should skip this once
+ * row.settlement_invoice_id is set, so there's never two conflicting
+ * numbers on screen.
+ */
+async function buildPrepaymentContext(row: AgreementRow) {
+  if (row.seller_type !== 'LSM' || row.settlement_invoice_id) return null
+  const prepaymentInvoice = await findLsmPrepaymentInvoice(db, row.result_id, row.seller_id)
+  if (!prepaymentInvoice) return null
+  const prepaymentAmountTzs = Number(prepaymentInvoice.amount_tzs)
+  const totalValueTzs = row.total_value_tzs === null ? null : Number(row.total_value_tzs)
+  return {
+    invoiceNo: prepaymentInvoice.invoice_no,
+    amountTzs: prepaymentAmountTzs,
+    paid: prepaymentInvoice.status === 'paid',
+    paidDate: prepaymentInvoice.paid_date,
+    amountOwingTzs: totalValueTzs === null ? null : totalValueTzs - prepaymentAmountTzs,
+  }
+}
+
 /**
  * Runs once an agreement clears final approval: raises the settlement
  * invoice for the confirmed value and posts its CREDIT. For an LSM
@@ -474,25 +584,8 @@ async function settleAgreement(
   const invoiceId = nextId()
   const invoiceNo = `STD-${agreement.agreement_no}`
 
-  let prepaymentInvoice: { id: string; invoice_no: string; amount_tzs: string } | undefined
-  if (sellerType === 'LSM') {
-    const result = await trx('refinery_results').where({ id: agreement.result_id }).first()
-    const batchPermits = await trx('refinery_batch_permits').where({ batch_id: result.batch_id }).select('permit_id')
-    const consignment = batchPermits.length
-      ? await trx('lsm_consignments')
-          .whereIn(
-            'permit_id',
-            batchPermits.map((p) => p.permit_id),
-          )
-          .where({ seller_id: agreement.seller_id })
-          .first()
-      : undefined
-    if (consignment) {
-      prepaymentInvoice = await trx('invoices')
-        .where({ consignment_id: consignment.id, invoice_type: 'prepayment' })
-        .first()
-    }
-  }
+  const prepaymentInvoice =
+    sellerType === 'LSM' ? await findLsmPrepaymentInvoice(trx, agreement.result_id, agreement.seller_id) : undefined
 
   await trx('invoices').insert({
     id: invoiceId,
@@ -640,9 +733,13 @@ router.post('/:id/approvals/:step/approve', async (req, res) => {
     }
   })
 
-  const row = await agreementsQuery().where('a.id', id).first()
+  const row = (await agreementsQuery().where('a.id', id).first()) as AgreementRow
   const approvalsByAgreement = await getApprovalsByAgreement([id])
-  res.json({ ...toAgreement(row as AgreementRow), approvals: approvalsByAgreement.get(id) ?? [] })
+  res.json({
+    ...toAgreement(row),
+    approvals: approvalsByAgreement.get(id) ?? [],
+    prepaymentContext: await buildPrepaymentContext(row),
+  })
 })
 
 /** Uploads (or replaces) the scanned/signed copy of the agreement. */
