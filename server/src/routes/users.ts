@@ -61,7 +61,7 @@ router.post('/', async (req, res) => {
     return
   }
 
-  const existing = await db('users').whereRaw('LOWER(email) = ?', [email.trim().toLowerCase()]).first()
+  const existing = await db('users').whereRaw('LOWER(??) = ?', ['email', email.trim().toLowerCase()]).first()
   if (existing) {
     res.status(409).json({ message: 'A user with this email already exists' })
     return
@@ -125,7 +125,7 @@ router.put('/:id', async (req, res) => {
   }
 
   const duplicate = await db('users')
-    .whereRaw('LOWER(email) = ?', [email.trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['email', email.trim().toLowerCase()])
     .whereNot({ id: req.params.id })
     .first()
   if (duplicate) {

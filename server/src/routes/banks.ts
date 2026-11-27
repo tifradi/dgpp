@@ -59,7 +59,7 @@ router.post('/', async (req, res) => {
   }
 
   const existing = await db<BankRow>('banks')
-    .whereRaw('LOWER(name) = ?', [name.trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['name', name.trim().toLowerCase()])
     .first()
   if (existing) {
     res.status(409).json({ message: 'A bank with this name already exists' })
@@ -86,7 +86,7 @@ router.post('/:id/branches', async (req, res) => {
 
   const existing = await db<BankBranchRow>('bank_branches')
     .where({ bank_id: bank.id })
-    .whereRaw('LOWER(name) = ?', [name.trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['name', name.trim().toLowerCase()])
     .first()
   if (existing) {
     res.status(409).json({ message: 'This bank already has a branch with that name' })

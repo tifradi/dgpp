@@ -23,7 +23,7 @@ router.post('/', async (req, res) => {
   }
 
   const existing = await db<InstitutionRow>('custodian_institutions')
-    .whereRaw('LOWER(name) = ?', [name.trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['name', name.trim().toLowerCase()])
     .first()
   if (existing) {
     res.status(409).json({ message: 'An institution with this name already exists' })

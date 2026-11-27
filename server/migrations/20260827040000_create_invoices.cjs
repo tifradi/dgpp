@@ -17,18 +17,15 @@ exports.up = async function up(knex) {
       .notNullable()
       .references('id')
       .inTable('sellers')
-      .onDelete('RESTRICT')
     table.string('invoice_type', 20).notNullable()
     table
       .string('consignment_id', 36)
       .references('id')
       .inTable('lsm_consignments')
-      .onDelete('RESTRICT')
     table
       .string('agreement_id', 36)
       .references('id')
       .inTable('gold_purchase_agreements')
-      .onDelete('RESTRICT')
     table
       .string('applied_to_invoice_id', 36)
       .references('id')

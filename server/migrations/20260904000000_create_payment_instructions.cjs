@@ -21,13 +21,11 @@ exports.up = async function up(knex) {
       .unique()
       .references('id')
       .inTable('invoices')
-      .onDelete('RESTRICT')
     table
       .string('seller_id', 36)
       .notNullable()
       .references('id')
       .inTable('sellers')
-      .onDelete('RESTRICT')
     table.decimal('amount_tzs', 20, 2).notNullable()
     table.string('bank_name', 255).notNullable()
     table.string('branch_name', 255).notNullable()

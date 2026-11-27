@@ -186,7 +186,7 @@ router.post('/seller/login', async (req, res) => {
   }
 
   const seller = await db('sellers')
-    .whereRaw('LOWER(mining_dealer_license_no) = ?', [licenseNo.toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['mining_dealer_license_no', licenseNo.toLowerCase()])
     .first()
   if (!seller || !seller.phone) {
     res.status(400).json({

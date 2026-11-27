@@ -9,13 +9,11 @@ exports.up = async function up(knex) {
       .notNullable()
       .references('id')
       .inTable('users')
-      .onDelete('RESTRICT')
     table
       .string('role_id', 36)
       .notNullable()
       .references('id')
       .inTable('roles')
-      .onDelete('RESTRICT')
     table.unique(['user_id', 'role_id'])
     table.timestamp('created_at').notNullable().defaultTo(knex.fn.now())
   })

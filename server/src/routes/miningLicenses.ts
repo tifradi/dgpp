@@ -28,7 +28,7 @@ router.post('/', async (req, res) => {
   }
 
   const existing = await db<MiningLicenseRow>('mining_licenses')
-    .whereRaw('LOWER(code) = ?', [code.trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['code', code.trim().toLowerCase()])
     .first()
   if (existing) {
     res.status(409).json({ message: 'A mining license with this code already exists' })

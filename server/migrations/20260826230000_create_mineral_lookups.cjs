@@ -54,7 +54,7 @@ exports.up = async function up(knex) {
   }
 
   await knex.schema.alterTable('transportation_permits', (table) => {
-    table.foreign('mineral_type_id').references('id').inTable('mineral_types').onDelete('RESTRICT')
+    table.foreign('mineral_type_id').references('id').inTable('mineral_types')
     table.foreign('mineral_market_id').references('id').inTable('mineral_markets').onDelete('SET NULL')
     table.dropColumn('mineral_type')
     table.dropColumn('mineral_market')

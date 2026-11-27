@@ -14,7 +14,6 @@ exports.up = async function up(knex) {
       .string('destination_seller_id', 36)
       .references('id')
       .inTable('sellers')
-      .onDelete('RESTRICT')
   })
 
   await knex.schema.alterTable('transportation_permits', (table) => {

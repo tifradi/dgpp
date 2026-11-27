@@ -16,7 +16,6 @@ exports.up = async function up(knex) {
       .notNullable()
       .references('id')
       .inTable('sellers')
-      .onDelete('RESTRICT')
     table.date('transaction_date').notNullable()
     table.string('description', 255).notNullable()
     table.string('reference', 255)

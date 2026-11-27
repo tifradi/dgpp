@@ -31,9 +31,21 @@ const connection =
         dateStrings: ['DATE'],
       }
 
+// Oracle: 'YYYY-MM-DD' session date format so seeds/migrations can bind
+// date strings into DATE columns (same as src/lib/knex.ts - see there).
+const oraclePool = {
+  afterCreate(conn, done) {
+    conn.execute("ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD'").then(
+      () => done(null, conn),
+      (err) => done(err, conn),
+    )
+  },
+}
+
 const config = {
   client,
   connection,
+  ...(client === 'oracledb' ? { pool: oraclePool } : {}),
   migrations: {
     directory: './migrations',
   },

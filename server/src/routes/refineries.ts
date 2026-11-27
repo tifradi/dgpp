@@ -39,7 +39,7 @@ router.post('/', async (req, res) => {
   }
 
   const existing = await db<RefineryRow>('refineries')
-    .whereRaw('LOWER(name) = ?', [name.trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['name', name.trim().toLowerCase()])
     .first()
   if (existing) {
     res.status(409).json({ message: 'A refinery with this name already exists' })

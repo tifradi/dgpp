@@ -385,7 +385,7 @@ router.post('/', async (req, res) => {
   }
 
   const existingRef = await db('refinery_batches')
-    .whereRaw('LOWER(batch_ref) = ?', [batchRef.trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['batch_ref', batchRef.trim().toLowerCase()])
     .first()
   if (existingRef) {
     res.status(409).json({ message: 'A batch with this reference already exists' })

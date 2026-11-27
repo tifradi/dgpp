@@ -59,7 +59,7 @@ router.post('/', async (req, res) => {
   }
 
   const existing = await db<RegionRow>('regions')
-    .whereRaw('LOWER(name) = ?', [name.trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['name', name.trim().toLowerCase()])
     .first()
   if (existing) {
     res.status(409).json({ message: 'A region with this name already exists' })
@@ -86,7 +86,7 @@ router.post('/:id/districts', async (req, res) => {
 
   const existing = await db<DistrictRow>('districts')
     .where({ region_id: region.id })
-    .whereRaw('LOWER(name) = ?', [name.trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['name', name.trim().toLowerCase()])
     .first()
   if (existing) {
     res.status(409).json({ message: 'This region already has a district with that name' })

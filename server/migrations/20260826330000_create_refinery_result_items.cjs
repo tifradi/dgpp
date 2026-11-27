@@ -24,7 +24,6 @@ exports.up = async function up(knex) {
       .notNullable()
       .references('id')
       .inTable('mineral_types')
-      .onDelete('RESTRICT')
     table.decimal('melted_weight_grams', 14, 4).notNullable()
     table.decimal('purity_percent', 6, 3).notNullable()
     table.decimal('price_per_gram_tzs', 20, 2)
@@ -33,7 +32,7 @@ exports.up = async function up(knex) {
     table.timestamp('created_at').notNullable().defaultTo(knex.fn.now())
   })
 
-  const goldType = await knex('mineral_types').whereRaw('LOWER(name) = ?', ['gold']).first()
+  const goldType = await knex('mineral_types').whereRaw('LOWER(??) = ?', ['name', 'gold']).first()
   if (goldType) {
     const existingResults = await knex('refinery_results').select(
       'id',

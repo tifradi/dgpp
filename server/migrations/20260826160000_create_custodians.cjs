@@ -24,12 +24,10 @@ exports.up = async function up(knex) {
       .string('country_id', 36)
       .references('id')
       .inTable('countries')
-      .onDelete('RESTRICT')
     table
       .string('institution_id', 36)
       .references('id')
       .inTable('custodian_institutions')
-      .onDelete('RESTRICT')
     table.timestamp('created_at').notNullable().defaultTo(knex.fn.now())
   })
 }

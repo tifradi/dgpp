@@ -38,7 +38,7 @@ exports.seed = async function seed(knex) {
   const roleIdByName = new Map()
 
   for (const role of ROLES) {
-    let row = await knex('roles').whereRaw('LOWER(name) = ?', [role.name.toLowerCase()]).first()
+    let row = await knex('roles').whereRaw('LOWER(??) = ?', ['name', role.name.toLowerCase()]).first()
     if (!row) {
       const id = crypto.randomUUID()
       await knex('roles').insert({ id, name: role.name, description: role.description })
@@ -48,7 +48,7 @@ exports.seed = async function seed(knex) {
     }
   }
 
-  let admin = await knex('users').whereRaw('LOWER(email) = ?', [ADMIN_EMAIL]).first()
+  let admin = await knex('users').whereRaw('LOWER(??) = ?', ['email', ADMIN_EMAIL]).first()
   if (!admin) {
     const passwordHash = await bcrypt.hash(ADMIN_PASSWORD, 10)
     const id = crypto.randomUUID()

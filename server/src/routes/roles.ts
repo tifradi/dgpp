@@ -27,7 +27,7 @@ router.post('/', async (req, res) => {
     return
   }
 
-  const existing = await db<RoleRow>('roles').whereRaw('LOWER(name) = ?', [name.trim().toLowerCase()]).first()
+  const existing = await db<RoleRow>('roles').whereRaw('LOWER(??) = ?', ['name', name.trim().toLowerCase()]).first()
   if (existing) {
     res.status(409).json({ message: 'A role with this name already exists' })
     return

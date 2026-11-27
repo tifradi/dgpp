@@ -57,7 +57,7 @@ exports.up = async function up(knex) {
   })
 
   await knex.schema.alterTable('seller_bank_accounts', (table) => {
-    table.foreign('bank_branch_id').references('id').inTable('bank_branches').onDelete('RESTRICT')
+    table.foreign('bank_branch_id').references('id').inTable('bank_branches')
     table.dropColumn('bank_name')
   })
 }

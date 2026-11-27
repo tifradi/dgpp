@@ -10,7 +10,6 @@ exports.up = async function up(knex) {
       .unique()
       .references('id')
       .inTable('gold_purchase_agreements')
-      .onDelete('RESTRICT')
     table.decimal('amount_tzs', 20, 2).notNullable()
     table.date('paid_date').notNullable()
     table.string('payment_reference', 255)

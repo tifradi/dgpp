@@ -444,7 +444,7 @@ router.post('/', async (req, res) => {
   }
 
   const duplicateNo = await db('gold_purchase_agreements')
-    .whereRaw('LOWER(agreement_no) = ?', [agreementNo.trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['agreement_no', agreementNo.trim().toLowerCase()])
     .first()
   if (duplicateNo) {
     res.status(409).json({ message: 'An agreement with this number already exists' })

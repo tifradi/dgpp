@@ -99,10 +99,24 @@ const connection = isOracle
 interface OracleConn {
   isHealthy(): boolean
   ping(): Promise<void>
+  execute(sql: string): Promise<unknown>
   callTimeout: number
   // Stamped by us on release; used to decide whether a pre-ping is needed.
   __lastReleasedAt?: number
 }
+
+// Oracle has no date-only type: knex's table.date() creates DATE, which
+// carries a time and would come back as a JS Date at local midnight - the
+// same day-shift-on-JSON problem dateStrings solves for MySQL above. So, to
+// match MySQL's behaviour both ways:
+//  - every session uses 'YYYY-MM-DD' as its date format, so 'YYYY-MM-DD'
+//    strings bound into DATE columns parse (the default DD-MON-RR would
+//    reject them with ORA-01861), and
+//  - DATE columns are fetched as strings in that format (fetchTypeHandler
+//    below). TIMESTAMP columns (created_at etc.) still return Date objects,
+//    as they do on MySQL.
+// Kept in sync with knexfile.cjs, which applies the same for the CLI.
+const ORACLE_DATE_SESSION_SQL = "ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD'"
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -123,7 +137,11 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 const oraclePoolHooks = {
   afterCreate(conn: OracleConn, done: (err: Error | null, conn: OracleConn) => void) {
     if (CALL_TIMEOUT_MS > 0) conn.callTimeout = CALL_TIMEOUT_MS
-    done(null, conn)
+    // See ORACLE_DATE_SESSION_SQL / fetchTypeHandler below.
+    conn.execute(ORACLE_DATE_SESSION_SQL).then(
+      () => done(null, conn),
+      (err: Error) => done(err, conn),
+    )
   },
   // Runs every time the pool is about to hand out a connection. Returning
   // false makes knex/tarn destroy it and transparently try another (or open
@@ -165,6 +183,17 @@ if (isOracle) {
   // only fires when a connection genuinely returns to the pool.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const client = db.client as any
+  const oracledb = client.driver
+  // Thin mode ignores NLS_DATE_FORMAT when fetching as STRING (it uses
+  // Date#toString), so format here instead. The driver builds DATE values
+  // in the process's local time zone, so local getters give back exactly
+  // the calendar date stored, whatever TZ the server runs in.
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const toYmd = (d: Date | null) =>
+    d === null ? null : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  oracledb.fetchTypeHandler = (meta: { dbType: unknown }) =>
+    meta.dbType === oracledb.DB_TYPE_DATE ? { converter: toYmd } : undefined
+
   const release = client.releaseConnection.bind(client)
   client.releaseConnection = (conn: OracleConn & { __knex__disposed?: unknown }) => {
     conn.__lastReleasedAt = Date.now()

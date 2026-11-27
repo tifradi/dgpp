@@ -10,13 +10,11 @@ exports.up = async function up(knex) {
       .notNullable()
       .references('id')
       .inTable('refineries')
-      .onDelete('RESTRICT')
     table
       .string('seller_id', 36)
       .notNullable()
       .references('id')
       .inTable('sellers')
-      .onDelete('RESTRICT')
     table.string('gold_type', 100)
     table.decimal('received_weight_grams', 14, 4).notNullable()
     table.date('received_at').notNullable()
@@ -38,7 +36,6 @@ exports.up = async function up(knex) {
       .notNullable()
       .references('id')
       .inTable('transportation_permits')
-      .onDelete('RESTRICT')
     table.unique(['batch_id', 'permit_id'])
   })
 

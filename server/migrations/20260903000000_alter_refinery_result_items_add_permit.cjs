@@ -15,7 +15,6 @@ exports.up = async function up(knex) {
       .string('permit_id', 36)
       .references('id')
       .inTable('transportation_permits')
-      .onDelete('RESTRICT')
   })
 }
 

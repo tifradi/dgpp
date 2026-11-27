@@ -13,7 +13,6 @@ exports.up = async function up(knex) {
       .notNullable()
       .references('id')
       .inTable('mineral_types')
-      .onDelete('RESTRICT')
     table.date('price_date').notNullable()
     table.decimal('price_per_gram_tzs', 20, 2).notNullable()
     table.timestamp('created_at').notNullable().defaultTo(knex.fn.now())

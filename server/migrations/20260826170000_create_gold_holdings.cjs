@@ -9,7 +9,6 @@ exports.up = async function up(knex) {
       .notNullable()
       .references('id')
       .inTable('custodians')
-      .onDelete('RESTRICT')
     table.decimal('quantity_grams', 18, 4).notNullable()
     table.decimal('value_tzs', 20, 2)
     table.date('recorded_at').notNullable()

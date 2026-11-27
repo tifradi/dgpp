@@ -528,7 +528,7 @@ router.post('/', async (req, res) => {
   }
 
   const existing = await db('transportation_permits')
-    .whereRaw('LOWER(permit_no) = ?', [((req.body?.permitNo as string) ?? '').trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['permit_no', ((req.body?.permitNo as string) ?? '').trim().toLowerCase()])
     .first()
   if (existing) {
     res.status(409).json({ message: 'A permit with this number already exists' })
@@ -601,7 +601,7 @@ router.put('/:id', async (req, res) => {
 
   const permitNo = (req.body?.permitNo as string) ?? ''
   const duplicate = await db('transportation_permits')
-    .whereRaw('LOWER(permit_no) = ?', [permitNo.trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['permit_no', permitNo.trim().toLowerCase()])
     .whereNot({ id: req.params.id })
     .first()
   if (duplicate) {

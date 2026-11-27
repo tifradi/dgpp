@@ -42,7 +42,7 @@ export async function authenticateCredentials(
   email: string,
   password: string,
 ): Promise<AuthUser | null> {
-  const user = await db('users').whereRaw('LOWER(email) = ?', [email.toLowerCase()]).first()
+  const user = await db('users').whereRaw('LOWER(??) = ?', ['email', email.toLowerCase()]).first()
   if (!user || user.status !== 'active') {
     return null
   }

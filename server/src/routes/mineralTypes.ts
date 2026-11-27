@@ -28,7 +28,7 @@ router.post('/', async (req, res) => {
   }
 
   const existing = await db<MineralTypeRow>('mineral_types')
-    .whereRaw('LOWER(name) = ?', [name.trim().toLowerCase()])
+    .whereRaw('LOWER(??) = ?', ['name', name.trim().toLowerCase()])
     .first()
   if (existing) {
     res.status(409).json({ message: 'A mineral type with this name already exists' })

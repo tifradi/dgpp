@@ -222,7 +222,7 @@ router.post('/', async (req, res) => {
   const { accountsInput, hasRegion, hasDistrict, sellerType } = result
 
   const existing = await db<SellerRow>('sellers')
-    .whereRaw('LOWER(mining_dealer_license_no) = ?', [
+    .whereRaw('LOWER(??) = ?', ['mining_dealer_license_no', 
       (body.miningDealerLicenseNo as string).trim().toLowerCase(),
     ])
     .first()
@@ -288,7 +288,7 @@ router.put('/:id', async (req, res) => {
   const { accountsInput, hasRegion, hasDistrict, sellerType } = result
 
   const duplicate = await db<SellerRow>('sellers')
-    .whereRaw('LOWER(mining_dealer_license_no) = ?', [
+    .whereRaw('LOWER(??) = ?', ['mining_dealer_license_no', 
       (body.miningDealerLicenseNo as string).trim().toLowerCase(),
     ])
     .whereNot({ id: req.params.id })
