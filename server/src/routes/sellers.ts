@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { nextId } from '../lib/db.js'
+import { bulkInsert } from '../lib/bulkInsert.js'
 import { db } from '../lib/knex.js'
 
 const router = Router()
@@ -252,7 +253,7 @@ router.post('/', async (req, res) => {
 
     if (accountsInput.length > 0) {
       const hasPrimary = accountsInput.some((a) => a.isPrimary)
-      await trx('seller_bank_accounts').insert(
+      await bulkInsert(trx, 'seller_bank_accounts',
         accountsInput.map((a, i) => ({
           id: nextId(),
           seller_id: sellerId,

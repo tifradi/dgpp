@@ -5,6 +5,7 @@ import type { Knex } from 'knex'
 import multer from 'multer'
 import { nextId } from '../lib/db.js'
 import { postLedgerEntry } from '../lib/ledger.js'
+import { bulkInsert } from '../lib/bulkInsert.js'
 import { db } from '../lib/knex.js'
 import { createPaymentInstruction } from './paymentInstructions.js'
 import { permitsQuery, toPermit } from './transportationPermits.js'
@@ -481,7 +482,7 @@ router.post('/', async (req, res) => {
   const finalRole = requiredFinalRole(Number(result.total_value_tzs))
   await db.transaction(async (trx) => {
     await trx('gold_purchase_agreements').insert(agreement)
-    await trx('agreement_approvals').insert([
+    await bulkInsert(trx, 'agreement_approvals', [
       { id: nextId(), agreement_id: agreement.id, step: 'gfo', required_role: 'GFO' },
       { id: nextId(), agreement_id: agreement.id, step: 'verifier1', required_role: 'Verifier1' },
       { id: nextId(), agreement_id: agreement.id, step: 'final', required_role: finalRole },

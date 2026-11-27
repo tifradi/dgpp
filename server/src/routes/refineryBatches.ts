@@ -1,5 +1,6 @@
 import { Router, type Request } from 'express'
 import { nextId } from '../lib/db.js'
+import { bulkInsert } from '../lib/bulkInsert.js'
 import { db } from '../lib/knex.js'
 import { hasGlobalAccess, isRefineryScoped } from '../lib/scope.js'
 
@@ -410,7 +411,7 @@ router.post('/', async (req, res) => {
       status: 'received',
       created_at: new Date(),
     })
-    await trx('refinery_batch_permits').insert(
+    await bulkInsert(trx, 'refinery_batch_permits',
       itemList.map((i) => ({
         id: nextId(),
         batch_id: batchId,
@@ -555,7 +556,7 @@ router.post('/:id/results', async (req, res) => {
 
   await db.transaction(async (trx) => {
     await trx('refinery_results').insert(result)
-    await trx('refinery_result_items').insert(
+    await bulkInsert(trx, 'refinery_result_items',
       parsedItems.map((i) => ({
         id: nextId(),
         result_id: result.id,
