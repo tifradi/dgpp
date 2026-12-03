@@ -278,6 +278,8 @@ export interface BankBranch {
 export interface Bank {
   id: string
   name: string
+  /** iCBS BEN_BANK code (max 6 chars). */
+  code: string | null
   createdAt: string
   branches: BankBranch[]
 }
@@ -290,8 +292,12 @@ export function getBank(id: string) {
   return getJson<Bank>(`/api/banks/${id}`)
 }
 
-export function createBank(name: string) {
-  return postJsonAuthed<Bank>('/api/banks', { name })
+export function createBank(name: string, code?: string) {
+  return postJsonAuthed<Bank>('/api/banks', { name, code })
+}
+
+export function updateBankCode(id: string, code: string) {
+  return putJsonAuthed<Bank>(`/api/banks/${id}`, { code })
 }
 
 export function createBankBranch(bankId: string, name: string) {
@@ -1270,6 +1276,10 @@ export interface PaymentInstruction {
   feedbackNotes: string | null
   feedbackAt: string | null
   paidDate: string | null
+  /** When the row was copied into iCBS DGPP_INTERFACE (null = not yet). */
+  icbsPushedAt: string | null
+  icbsPushAttempts: number
+  icbsLastError: string | null
   createdAt: string
 }
 
@@ -1336,4 +1346,63 @@ export interface LsmSettlementRow {
 
 export function getLsmSettlementReport() {
   return getJson<LsmSettlementRow[]>('/api/creditors/over-under-payment')
+}
+
+// --- iCBS setup (Administrator) --------------------------------------------
+
+/** iCBS GL / routing codes written on every DGPP_INTERFACE row. */
+export interface IcbsCodes {
+  drBusinessUnit: string
+  drAccountCode: string
+  drClientNo: string
+  drActivityCode: string
+  drFutureSeg: string
+  crBusinessUnit: string
+  crAccountCode: string
+  crClientNo: string
+  crActivityCode: string
+  benFutureSeg: string
+  paymentMethod: string
+  transactionType: string
+  sourceModule: string
+  wsId: string
+  currencyCode: string
+  initialStatus: string
+  paidStatuses: string
+  failedStatuses: string
+}
+
+export interface IcbsSyncResult {
+  ranAt: string
+  pushed: number
+  pushFailed: number
+  completed: number
+  failed: number
+  skippedReason: string | null
+  error: string | null
+}
+
+export interface IcbsSettings extends IcbsCodes {
+  enabled: boolean
+  missing: (keyof IcbsCodes)[]
+  connectionConfigured: boolean
+  lastSync: IcbsSyncResult | null
+  updatedAt: string | null
+  updatedByName: string | null
+}
+
+export function getIcbsSettings() {
+  return getJson<IcbsSettings>('/api/icbs-settings')
+}
+
+export function saveIcbsSettings(input: Partial<IcbsCodes> & { enabled?: boolean }) {
+  return putJsonAuthed<IcbsSettings>('/api/icbs-settings', input)
+}
+
+export function testIcbsConnection() {
+  return postJsonAuthed<{ ok: boolean; message: string }>('/api/icbs-settings/test-connection', {})
+}
+
+export function runIcbsSync() {
+  return postJsonAuthed<IcbsSyncResult>('/api/icbs-settings/sync', {})
 }

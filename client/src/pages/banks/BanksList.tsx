@@ -9,6 +9,7 @@ import { matchesSearch } from '../../lib/search'
 export function BanksList() {
   const [banks, setBanks] = useState<Bank[]>([])
   const [name, setName] = useState('')
+  const [code, setCode] = useState('')
   const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -28,9 +29,10 @@ export function BanksList() {
     setError(null)
     setSubmitting(true)
     try {
-      const bank = await createBank(name)
+      const bank = await createBank(name, code)
       setBanks((prev) => [...prev, bank].sort((a, b) => a.name.localeCompare(b.name)))
       setName('')
+      setCode('')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create bank')
     } finally {
@@ -61,6 +63,18 @@ export function BanksList() {
             className="mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 text-sm outline-none focus:border-navy-700"
           />
         </div>
+        <div className="sm:w-40">
+          <label htmlFor="bankCode" className="text-sm font-medium text-ink">
+            iCBS bank code
+          </label>
+          <input
+            id="bankCode"
+            value={code}
+            maxLength={6}
+            onChange={(e) => setCode(e.target.value.toUpperCase())}
+            className="mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 font-mono text-sm outline-none focus:border-navy-700"
+          />
+        </div>
         <Button type="submit" disabled={submitting}>
           {submitting ? 'Adding…' : 'Add bank'}
         </Button>
@@ -77,6 +91,7 @@ export function BanksList() {
           <thead className="bg-navy-900 text-white">
             <tr>
               <th className="px-4 py-3 font-medium">Bank</th>
+              <th className="px-4 py-3 font-medium">iCBS code</th>
               <th className="px-4 py-3 font-medium">Branches</th>
               <th className="px-4 py-3 font-medium" />
             </tr>
@@ -85,6 +100,7 @@ export function BanksList() {
             {filteredBanks.map((b, i) => (
               <tr key={b.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{b.name}</td>
+                <td className="px-4 py-3 font-mono text-ink-muted">{b.code ?? '—'}</td>
                 <td className="px-4 py-3 text-ink-muted">{b.branches.length}</td>
                 <td className="px-4 py-3 text-right">
                   <Link to={`/banks/${b.id}`} className="font-semibold text-navy-700 hover:text-gold-600">
@@ -95,7 +111,7 @@ export function BanksList() {
             ))}
             {filteredBanks.length === 0 && (
               <tr>
-                <td colSpan={3} className="px-4 py-6 text-center text-ink-muted">
+                <td colSpan={4} className="px-4 py-6 text-center text-ink-muted">
                   {banks.length === 0 ? 'No banks registered yet.' : 'No banks match your search.'}
                 </td>
               </tr>

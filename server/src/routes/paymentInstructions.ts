@@ -22,6 +22,9 @@ export async function createPaymentInstruction(
     sellerId: string
     amountTzs: number
     bankAccount: { bankName: string; branchName: string; accountNo: string; accountHolderName: string }
+    /** Sent to iCBS as ORIGINATING_OFFICER / VERIFYING_OFFICER. */
+    originatingUserId: string | null
+    verifyingUserId: string | null
   },
 ): Promise<void> {
   await trx('payment_instructions').insert({
@@ -33,6 +36,8 @@ export async function createPaymentInstruction(
     branch_name: input.bankAccount.branchName,
     account_no: input.bankAccount.accountNo,
     account_holder_name: input.bankAccount.accountHolderName,
+    originating_user_id: input.originatingUserId,
+    verifying_user_id: input.verifyingUserId,
     created_at: new Date(),
   })
 }
@@ -56,6 +61,9 @@ interface PaymentInstructionRow {
   feedback_notes: string | null
   feedback_at: Date | null
   paid_date: string | null
+  icbs_pushed_at: Date | null
+  icbs_push_attempts: number
+  icbs_last_error: string | null
   created_at: Date
 }
 
@@ -94,6 +102,9 @@ function toInstruction(row: PaymentInstructionRow) {
     feedbackNotes: row.feedback_notes,
     feedbackAt: row.feedback_at,
     paidDate: row.paid_date,
+    icbsPushedAt: row.icbs_pushed_at,
+    icbsPushAttempts: Number(row.icbs_push_attempts ?? 0),
+    icbsLastError: row.icbs_last_error,
     createdAt: row.created_at,
   }
 }
@@ -130,7 +141,7 @@ router.get('/external/pending', requireApiKey('PAYMENT_SYSTEM_API_KEY'), async (
   )
 })
 
-interface PendingInstructionRow {
+export interface PendingInstructionRow {
   id: string
   invoice_id: string
   seller_id: string
@@ -149,14 +160,23 @@ interface PendingInstructionRow {
  * shows whether a payment was confirmed by the real integration or by a
  * staff member standing in for it.
  */
-async function applyPaymentInstructionFeedback(
+export async function applyPaymentInstructionFeedback(
   instruction: PendingInstructionRow,
-  input: { status: 'completed' | 'failed'; reference: string; paidDate: string; notes: string | null; source: 'external system' | 'staff (manual fallback)' },
+  input: {
+    status: 'completed' | 'failed'
+    reference: string
+    paidDate: string
+    notes: string | null
+    source: 'external system' | 'staff (manual fallback)' | 'iCBS'
+  },
 ): Promise<void> {
   const now = new Date()
 
   await db.transaction(async (trx) => {
-    await trx('payment_instructions').where({ id: instruction.id }).update({
+    // Only a still-pending instruction can take feedback: guards against the
+    // iCBS sync and a staff "mark as paid" (or the external endpoint)
+    // closing the same instruction at once and posting the DEBIT twice.
+    const updated = await trx('payment_instructions').where({ id: instruction.id, status: 'pending' }).update({
       status: input.status,
       external_reference: input.reference,
       paid_date: input.status === 'completed' ? input.paidDate : null,
@@ -164,7 +184,7 @@ async function applyPaymentInstructionFeedback(
       feedback_at: now,
     })
 
-    if (input.status !== 'completed') return
+    if (!updated || input.status !== 'completed') return
 
     const invoice = await trx('invoices').where({ id: instruction.invoice_id }).first()
     await trx('invoices').where({ id: instruction.invoice_id }).update({

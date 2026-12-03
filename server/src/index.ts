@@ -10,6 +10,7 @@ import custodiansRouter from './routes/custodians.js'
 import exchangeRatesRouter from './routes/exchangeRates.js'
 import goldHoldingsRouter from './routes/goldHoldings.js'
 import goldPurchaseAgreementsRouter from './routes/goldPurchaseAgreements.js'
+import icbsSettingsRouter from './routes/icbsSettings.js'
 import indicatorsRouter from './routes/indicators.js'
 import invoicesRouter from './routes/invoices.js'
 import lsmConsignmentsRouter from './routes/lsmConsignments.js'
@@ -29,6 +30,7 @@ import transportationPermitsRouter from './routes/transportationPermits.js'
 import usersRouter from './routes/users.js'
 import { requireAuth } from './middleware/requireAuth.js'
 import { requireRole } from './middleware/requireRole.js'
+import { startIcbsWorker } from './lib/icbs.js'
 
 const app = express()
 const port = process.env.PORT ?? 4000
@@ -46,6 +48,7 @@ app.use('/api/exchange-rates', requireAuth, exchangeRatesRouter)
 app.use('/api/users', requireAuth, requireRole('Administrator'), usersRouter)
 app.use('/api/roles', requireAuth, requireRole('Administrator'), rolesRouter)
 app.use('/api/role-assignments', requireAuth, requireRole('Administrator'), roleAssignmentsRouter)
+app.use('/api/icbs-settings', requireAuth, requireRole('Administrator'), icbsSettingsRouter)
 app.use('/api/permit-tracker', permitTrackerRouter)
 app.use('/api/payment-instructions', paymentInstructionsRouter)
 app.use('/api/sellers', requireAuth, sellersRouter)
@@ -69,4 +72,5 @@ app.use('/api/creditors', requireAuth, creditorsRouter)
 
 app.listen(port, () => {
   console.log(`Server listening on http://localhost:${port}`)
+  startIcbsWorker()
 })

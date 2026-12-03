@@ -190,6 +190,16 @@ function ApprovalsIcon() {
   )
 }
 
+function SettingsIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d="M4 7h10M18 7h2M4 17h4M12 17h8" strokeLinecap="round" />
+      <circle cx="16" cy="7" r="2" />
+      <circle cx="10" cy="17" r="2" />
+    </svg>
+  )
+}
+
 function PaymentInstructionIcon() {
   return (
     <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -241,6 +251,7 @@ const FULL_SECTIONS: NavSection[] = [
       { to: '/admin/users', label: 'Users', icon: UsersIcon },
       { to: '/admin/roles', label: 'Roles', icon: ShieldIcon },
       { to: '/admin/role-assignments', label: 'Role Assignment', icon: LinkIcon },
+      { to: '/admin/icbs-setup', label: 'iCBS Setup', icon: SettingsIcon },
     ],
   },
   {

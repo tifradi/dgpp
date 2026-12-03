@@ -207,6 +207,10 @@ router.post('/', async (req, res) => {
         accountNo: bankAccount.account_no,
         accountHolderName: bankAccount.account_holder_name,
       },
+      // No approval chain for a prepayment - the LSM officer recording the
+      // consignment is both originator and verifier.
+      originatingUserId: req.user!.id,
+      verifyingUserId: req.user!.id,
     })
   })
 

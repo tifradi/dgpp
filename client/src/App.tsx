@@ -5,6 +5,7 @@ import { AuthProvider } from './context/AuthContext'
 import { Dashboard } from './pages/Dashboard'
 import { Login } from './pages/Login'
 import { AdminRoleAssignments } from './pages/admin/RoleAssignments'
+import { IcbsSetup } from './pages/admin/IcbsSetup'
 import { AdminRoles } from './pages/admin/Roles'
 import { AdminUsers } from './pages/admin/Users'
 import { ApprovalsInbox } from './pages/approvals/ApprovalsInbox'
@@ -89,6 +90,7 @@ function App() {
             <Route path="/admin/users" element={<AdminUsers />} />
             <Route path="/admin/roles" element={<AdminRoles />} />
             <Route path="/admin/role-assignments" element={<AdminRoleAssignments />} />
+            <Route path="/admin/icbs-setup" element={<IcbsSetup />} />
             <Route path="/sellers" element={<SellersList />} />
             <Route path="/sellers/new" element={<SellerNew />} />
             <Route path="/sellers/:id" element={<SellerDetail />} />

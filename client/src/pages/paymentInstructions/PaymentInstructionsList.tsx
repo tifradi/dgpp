@@ -168,6 +168,7 @@ export function PaymentInstructionsList() {
               <th className="px-4 py-3 font-medium">Amount (TZS)</th>
               <th className="px-4 py-3 font-medium">Bank account</th>
               <th className="px-4 py-3 font-medium">Status</th>
+              <th className="px-4 py-3 font-medium">iCBS</th>
               <th className="px-4 py-3 font-medium">External reference</th>
               {canMarkPaid && <th className="px-4 py-3 font-medium" />}
             </tr>
@@ -203,6 +204,21 @@ export function PaymentInstructionsList() {
                     {instr.status}
                   </span>
                 </td>
+                <td className="px-4 py-3">
+                  {instr.icbsPushedAt ? (
+                    <span className="text-xs font-semibold text-emerald-700" title={new Date(instr.icbsPushedAt).toLocaleString()}>
+                      Sent
+                    </span>
+                  ) : instr.icbsLastError ? (
+                    <span className="text-xs font-semibold text-red-600" title={instr.icbsLastError}>
+                      Failed ({instr.icbsPushAttempts}×) - retrying
+                    </span>
+                  ) : instr.status === 'pending' ? (
+                    <span className="text-xs text-ink-muted">Queued</span>
+                  ) : (
+                    <span className="text-xs text-ink-muted">—</span>
+                  )}
+                </td>
                 <td className="px-4 py-3 text-ink-muted">{instr.externalReference ?? '—'}</td>
                 {canMarkPaid && (
                   <td className="px-4 py-3">
@@ -224,7 +240,7 @@ export function PaymentInstructionsList() {
             ))}
             {filteredInstructions.length === 0 && (
               <tr>
-                <td colSpan={canMarkPaid ? 8 : 7} className="px-4 py-6 text-center text-ink-muted">
+                <td colSpan={canMarkPaid ? 9 : 8} className="px-4 py-6 text-center text-ink-muted">
                   {instructions.length === 0
                     ? 'No payment instructions found.'
                     : 'No payment instructions match your search.'}

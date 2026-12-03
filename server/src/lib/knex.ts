@@ -12,7 +12,7 @@ import Knex from 'knex'
 export const dbClient = process.env.DB_CLIENT ?? 'mysql2'
 export const isOracle = dbClient === 'oracledb'
 
-function envInt(name: string, fallback: number): number {
+export function envInt(name: string, fallback: number): number {
   const n = Number(process.env[name])
   return Number.isFinite(n) && n >= 0 ? n : fallback
 }
@@ -62,13 +62,19 @@ export function isConnectionLostError(err: unknown): boolean {
   return CONNECTION_LOST_CODES.some((code) => msg.includes(code))
 }
 
-// Adds EZConnect Plus parameters (expire_time = keepalive) to an
-// host:port/service style connect string. Full descriptors "(DESCRIPTION=..."
-// and bare TNS aliases are left untouched - set EXPIRE_TIME in those yourself.
-function withEzConnectParams(connectString: string): string {
-  const isEzConnect = connectString.includes('/') && !connectString.trim().startsWith('(')
-  if (!isEzConnect || EXPIRE_TIME_MIN === 0 || /expire_time=/i.test(connectString)) return connectString
-  return `${connectString}${connectString.includes('?') ? '&' : '?'}expire_time=${EXPIRE_TIME_MIN}`
+// Adds the expire_time keepalive to a connect string: as an EZConnect Plus
+// parameter for host:port/service, or as (EXPIRE_TIME=n) for a full
+// "(DESCRIPTION=..." descriptor (needed for SID-based databases like
+// iCBS). Bare TNS aliases are left untouched - set EXPIRE_TIME in
+// tnsnames.ora for those.
+export function withEzConnectParams(connectString: string): string {
+  if (EXPIRE_TIME_MIN === 0 || /expire_time/i.test(connectString)) return connectString
+  const trimmed = connectString.trim()
+  if (/^\(\s*DESCRIPTION\s*=/i.test(trimmed)) {
+    return trimmed.replace(/^\(\s*DESCRIPTION\s*=/i, `(DESCRIPTION=(EXPIRE_TIME=${EXPIRE_TIME_MIN})`)
+  }
+  if (!trimmed.includes('/')) return connectString
+  return `${trimmed}${trimmed.includes('?') ? '&' : '?'}expire_time=${EXPIRE_TIME_MIN}`
 }
 
 const connection = isOracle
@@ -160,47 +166,79 @@ const oraclePoolHooks = {
   },
 }
 
-export const db = Knex({
-  client: dbClient,
-  connection,
-  pool: {
-    min: 0,
-    max: envInt('DB_POOL_MAX', 10),
-    idleTimeoutMillis: POOL_IDLE_MS,
-    reapIntervalMillis: 10_000,
-    acquireTimeoutMillis: envInt('DB_ACQUIRE_TIMEOUT_MS', 30_000),
-    createTimeoutMillis: envInt('DB_CONNECT_TIMEOUT_MS', 15_000),
-    // Back off briefly between failed connection attempts (e.g. DB restart).
-    createRetryIntervalMillis: 500,
-    ...(isOracle ? oraclePoolHooks : {}),
-  },
-})
-
-if (isOracle) {
-  // Record when each connection went back to the pool (feeds validate()'s
-  // idle check), and flag ones that died mid-query so they're dropped
-  // rather than reused. Transactions use their own release no-op, so this
-  // only fires when a connection genuinely returns to the pool.
+export interface KnexOptions {
+  client: string
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const client = db.client as any
-  const oracledb = client.driver
-  // Thin mode ignores NLS_DATE_FORMAT when fetching as STRING (it uses
-  // Date#toString), so format here instead. The driver builds DATE values
-  // in the process's local time zone, so local getters give back exactly
-  // the calendar date stored, whatever TZ the server runs in.
+  connection: any
+  poolMax: number
+  // Prefix for log lines, e.g. "db" / "icbs".
+  label: string
+}
+
+/**
+ * Builds a knex instance with this app's pool settings. For Oracle it adds
+ * the pre-ping validate hook, call timeout, YYYY-MM-DD dates and dead-
+ * connection eviction described above - shared by the main DB (`db`) and
+ * the iCBS interface DB (src/lib/icbs.ts).
+ */
+export function createKnex(opts: KnexOptions): Knex.Knex {
+  const oracle = opts.client === 'oracledb'
+  const instance = Knex({
+    client: opts.client,
+    connection: opts.connection,
+    pool: {
+      min: 0,
+      max: opts.poolMax,
+      idleTimeoutMillis: POOL_IDLE_MS,
+      reapIntervalMillis: 10_000,
+      acquireTimeoutMillis: envInt('DB_ACQUIRE_TIMEOUT_MS', 30_000),
+      createTimeoutMillis: envInt('DB_CONNECT_TIMEOUT_MS', 15_000),
+      // Back off briefly between failed connection attempts (e.g. DB restart).
+      createRetryIntervalMillis: 500,
+      ...(oracle ? oraclePoolHooks : {}),
+    },
+  })
+
+  if (oracle) {
+    // Record when each connection went back to the pool (feeds validate()'s
+    // idle check), and flag ones that died mid-query so they're dropped
+    // rather than reused. Transactions use their own release no-op, so this
+    // only fires when a connection genuinely returns to the pool.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const client = instance.client as any
+    installOracleDateHandler(client.driver)
+
+    const release = client.releaseConnection.bind(client)
+    client.releaseConnection = (conn: OracleConn & { __knex__disposed?: unknown }) => {
+      conn.__lastReleasedAt = Date.now()
+      if (!conn.__knex__disposed && !conn.isHealthy()) conn.__knex__disposed = 'connection unhealthy'
+      return release(conn)
+    }
+    instance.on('query-error', (err: unknown) => {
+      if (isConnectionLostError(err)) console.warn(`[${opts.label}] Oracle connection lost: ${(err as Error).message}`)
+    })
+  }
+  return instance
+}
+
+// The driver's fetchTypeHandler is process-global, so this applies to every
+// Oracle connection (main DB and iCBS alike) - which is what we want.
+// Thin mode ignores NLS_DATE_FORMAT when fetching as STRING (it uses
+// Date#toString), so format here instead. The driver builds DATE values in
+// the process's local time zone, so local getters give back exactly the
+// calendar date stored, whatever TZ the server runs in.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function installOracleDateHandler(oracledb: any) {
   const pad = (n: number) => String(n).padStart(2, '0')
   const toYmd = (d: Date | null) =>
     d === null ? null : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
   oracledb.fetchTypeHandler = (meta: { dbType: unknown }) =>
     meta.dbType === oracledb.DB_TYPE_DATE ? { converter: toYmd } : undefined
-
-  const release = client.releaseConnection.bind(client)
-  client.releaseConnection = (conn: OracleConn & { __knex__disposed?: unknown }) => {
-    conn.__lastReleasedAt = Date.now()
-    if (!conn.__knex__disposed && !conn.isHealthy()) conn.__knex__disposed = 'connection unhealthy'
-    return release(conn)
-  }
-  db.on('query-error', (err: unknown) => {
-    if (isConnectionLostError(err)) console.warn(`[db] Oracle connection lost: ${(err as Error).message}`)
-  })
 }
+
+export const db = createKnex({
+  client: dbClient,
+  connection,
+  poolMax: envInt('DB_POOL_MAX', 10),
+  label: 'db',
+})

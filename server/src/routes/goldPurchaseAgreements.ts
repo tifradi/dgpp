@@ -579,6 +579,7 @@ async function settleAgreement(
   agreement: { id: string; agreement_no: string; seller_id: string; seller_bank_account_id: string; result_id: string },
   totalValueTzs: number,
   sellerType: 'ASM' | 'LSM',
+  officers: { originatingUserId: string | null; verifyingUserId: string | null },
 ): Promise<{ settledImmediately: boolean }> {
   const now = new Date()
   const today = now.toISOString().slice(0, 10)
@@ -644,6 +645,7 @@ async function settleAgreement(
       accountNo: bankAccount.account_no,
       accountHolderName: bankAccount.account_holder_name,
     },
+    ...officers,
   })
 
   return { settledImmediately: false }
@@ -723,6 +725,9 @@ router.post('/:id/approvals/:step/approve', async (req, res) => {
         agreement,
         Number(result.total_value_tzs),
         seller.seller_type,
+        // Maker = whoever approved the GFO step; verifier = the user giving
+        // this (final) approval that triggers settlement.
+        { originatingUserId: byStep.get('gfo')?.approved_by_user_id ?? null, verifyingUserId: req.user!.id },
       )
       if (settledImmediately) {
         nextStage = 'payment_completed'

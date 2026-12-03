@@ -2,19 +2,25 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
-import { createBankBranch, getBank, type Bank } from '../../lib/api'
+import { createBankBranch, getBank, updateBankCode, type Bank } from '../../lib/api'
 
 export function BankDetail() {
   const { id } = useParams<{ id: string }>()
   const [bank, setBank] = useState<Bank | null>(null)
   const [name, setName] = useState('')
+  const [code, setCode] = useState('')
+  const [codeNotice, setCodeNotice] = useState<string | null>(null)
+  const [savingCode, setSavingCode] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
   function load() {
     if (!id) return
     getBank(id)
-      .then(setBank)
+      .then((b) => {
+        setBank(b)
+        setCode(b.code ?? '')
+      })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load bank'))
   }
 
@@ -38,6 +44,23 @@ export function BankDetail() {
     }
   }
 
+  async function handleSaveCode(e: FormEvent) {
+    e.preventDefault()
+    if (!id) return
+    setError(null)
+    setCodeNotice(null)
+    setSavingCode(true)
+    try {
+      const updated = await updateBankCode(id, code)
+      setBank((prev) => (prev ? { ...prev, code: updated.code } : prev))
+      setCodeNotice('iCBS bank code saved.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save bank code')
+    } finally {
+      setSavingCode(false)
+    }
+  }
+
   if (!bank) {
     return (
       <>
@@ -58,6 +81,31 @@ export function BankDetail() {
           </Link>
         }
       />
+
+      <form
+        onSubmit={handleSaveCode}
+        className="mb-6 flex flex-col gap-3 rounded-md border border-border bg-surface p-4 sm:flex-row sm:items-end"
+      >
+        <div className="sm:w-48">
+          <label htmlFor="bankCode" className="text-sm font-medium text-ink">
+            iCBS bank code
+          </label>
+          <input
+            id="bankCode"
+            value={code}
+            maxLength={6}
+            onChange={(e) => setCode(e.target.value.toUpperCase())}
+            className="mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 font-mono text-sm outline-none focus:border-navy-700"
+          />
+        </div>
+        <p className="flex-1 text-sm text-ink-muted">
+          Sent to iCBS as BEN_BANK (max 6 characters) when paying a seller who banks here.
+          {codeNotice && <span className="ml-1 font-medium text-emerald-700">{codeNotice}</span>}
+        </p>
+        <Button type="submit" variant="ghost" disabled={savingCode}>
+          {savingCode ? 'Saving…' : 'Save code'}
+        </Button>
+      </form>
 
       <form
         onSubmit={handleSubmit}
