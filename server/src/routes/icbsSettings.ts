@@ -17,6 +17,7 @@ const router = Router()
 // snake_case column <-> camelCase API field.
 const toCamel = (f: string) => f.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
 const FIELDS = Object.keys(ICBS_SETTING_FIELDS) as IcbsSettingField[]
+const COUNTERS = ['next_batch_no', 'next_payment_id'] as const
 
 async function toResponse(row: IcbsSettingsRow) {
   const values = Object.fromEntries(FIELDS.map((f) => [toCamel(f), row[f] ?? '']))
@@ -26,6 +27,8 @@ async function toResponse(row: IcbsSettingsRow) {
   return {
     enabled: Boolean(Number(row.enabled)),
     ...values,
+    nextBatchNo: row.next_batch_no == null ? null : Number(row.next_batch_no),
+    nextPaymentId: row.next_payment_id == null ? null : Number(row.next_payment_id),
     missing: missingIcbsSettings(row).map(toCamel),
     connectionConfigured: icbsConfigured,
     lastSync: getLastIcbsSync(),
@@ -49,15 +52,32 @@ router.put('/', async (req, res) => {
       return
     }
     const value = (raw ?? '').trim()
+    if (!value) {
+      res.status(400).json({ message: `${toCamel(f)} is required` })
+      return
+    }
     if (value.length > ICBS_SETTING_FIELDS[f].max) {
       res.status(400).json({ message: `${toCamel(f)} can be at most ${ICBS_SETTING_FIELDS[f].max} characters` })
       return
     }
-    update[f] = value || null
+    update[f] = value
   }
-  // These two have DB defaults and must never be blank.
-  if (update.currency_code === null) update.currency_code = 'TZS'
-  if (update.initial_status === null) update.initial_status = 'V'
+
+  // Optional starting numbers; blank = continue after the highest in iCBS.
+  for (const c of COUNTERS) {
+    const raw = body[toCamel(c)]
+    if (raw === undefined) continue
+    if (raw === null || raw === '') {
+      update[c] = null
+      continue
+    }
+    const n = Number(raw)
+    if (!Number.isSafeInteger(n) || n < 1) {
+      res.status(400).json({ message: `${toCamel(c)} must be a whole number of at least 1` })
+      return
+    }
+    update[c] = n
+  }
 
   if (body.enabled !== undefined) {
     if (typeof body.enabled !== 'boolean') {
@@ -68,7 +88,7 @@ router.put('/', async (req, res) => {
       const merged = { ...(await getIcbsSettings()), ...update } as IcbsSettingsRow
       const missing = missingIcbsSettings(merged)
       if (missing.length) {
-        res.status(400).json({ message: `Fill in every required code before switching on: ${missing.map(toCamel).join(', ')}` })
+        res.status(400).json({ message: `Fill in every required field before switching on: ${missing.map(toCamel).join(', ')}` })
         return
       }
     }

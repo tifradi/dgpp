@@ -65,12 +65,13 @@ export function BanksList() {
         </div>
         <div className="sm:w-40">
           <label htmlFor="bankCode" className="text-sm font-medium text-ink">
-            iCBS bank code
+            BIC / SWIFT code
           </label>
           <input
             id="bankCode"
             value={code}
-            maxLength={6}
+            maxLength={11}
+            placeholder="e.g. CORUTZTZ"
             onChange={(e) => setCode(e.target.value.toUpperCase())}
             className="mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 font-mono text-sm outline-none focus:border-navy-700"
           />
@@ -91,7 +92,7 @@ export function BanksList() {
           <thead className="bg-navy-900 text-white">
             <tr>
               <th className="px-4 py-3 font-medium">Bank</th>
-              <th className="px-4 py-3 font-medium">iCBS code</th>
+              <th className="px-4 py-3 font-medium">BIC</th>
               <th className="px-4 py-3 font-medium">Branches</th>
               <th className="px-4 py-3 font-medium" />
             </tr>
@@ -100,7 +101,7 @@ export function BanksList() {
             {filteredBanks.map((b, i) => (
               <tr key={b.id} className={i % 2 === 0 ? 'bg-surface' : 'bg-surface-alt'}>
                 <td className="px-4 py-3 font-semibold text-navy-900">{b.name}</td>
-                <td className="px-4 py-3 font-mono text-ink-muted">{b.code ?? '—'}</td>
+                <td className="px-4 py-3 font-mono text-ink-muted">{b.bicCode ?? '—'}</td>
                 <td className="px-4 py-3 text-ink-muted">{b.branches.length}</td>
                 <td className="px-4 py-3 text-right">
                   <Link to={`/banks/${b.id}`} className="font-semibold text-navy-700 hover:text-gold-600">

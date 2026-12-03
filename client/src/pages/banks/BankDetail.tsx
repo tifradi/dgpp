@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
-import { createBankBranch, getBank, updateBankCode, type Bank } from '../../lib/api'
+import { createBankBranch, getBank, updateBankBicCode, type Bank } from '../../lib/api'
 
 export function BankDetail() {
   const { id } = useParams<{ id: string }>()
@@ -19,7 +19,7 @@ export function BankDetail() {
     getBank(id)
       .then((b) => {
         setBank(b)
-        setCode(b.code ?? '')
+        setCode(b.bicCode ?? '')
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load bank'))
   }
@@ -51,11 +51,11 @@ export function BankDetail() {
     setCodeNotice(null)
     setSavingCode(true)
     try {
-      const updated = await updateBankCode(id, code)
-      setBank((prev) => (prev ? { ...prev, code: updated.code } : prev))
-      setCodeNotice('iCBS bank code saved.')
+      const updated = await updateBankBicCode(id, code)
+      setBank((prev) => (prev ? { ...prev, bicCode: updated.bicCode } : prev))
+      setCodeNotice('BIC code saved.')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save bank code')
+      setError(err instanceof Error ? err.message : 'Failed to save BIC code')
     } finally {
       setSavingCode(false)
     }
@@ -88,18 +88,19 @@ export function BankDetail() {
       >
         <div className="sm:w-48">
           <label htmlFor="bankCode" className="text-sm font-medium text-ink">
-            iCBS bank code
+            BIC / SWIFT code
           </label>
           <input
             id="bankCode"
             value={code}
-            maxLength={6}
+            maxLength={11}
+            placeholder="e.g. CORUTZTZ"
             onChange={(e) => setCode(e.target.value.toUpperCase())}
             className="mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 font-mono text-sm outline-none focus:border-navy-700"
           />
         </div>
         <p className="flex-1 text-sm text-ink-muted">
-          Sent to iCBS as BEN_BANK (max 6 characters) when paying a seller who banks here.
+          Sent to iCBS as SUPPLIER_BIC_CODE. Payments to sellers at this bank are held until it is set.
           {codeNotice && <span className="ml-1 font-medium text-emerald-700">{codeNotice}</span>}
         </p>
         <Button type="submit" variant="ghost" disabled={savingCode}>

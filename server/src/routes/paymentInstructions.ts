@@ -64,6 +64,10 @@ interface PaymentInstructionRow {
   icbs_pushed_at: Date | null
   icbs_push_attempts: number
   icbs_last_error: string | null
+  icbs_batch_no: number | string | null
+  icbs_payment_id: number | string | null
+  icbs_status: string | null
+  icbs_status_description: string | null
   created_at: Date
 }
 
@@ -105,6 +109,10 @@ function toInstruction(row: PaymentInstructionRow) {
     icbsPushedAt: row.icbs_pushed_at,
     icbsPushAttempts: Number(row.icbs_push_attempts ?? 0),
     icbsLastError: row.icbs_last_error,
+    icbsBatchNo: row.icbs_batch_no == null ? null : Number(row.icbs_batch_no),
+    icbsPaymentId: row.icbs_payment_id == null ? null : Number(row.icbs_payment_id),
+    icbsStatus: row.icbs_status,
+    icbsStatusDescription: row.icbs_status_description,
     createdAt: row.created_at,
   }
 }
@@ -265,6 +273,12 @@ router.post('/:id/mark-paid', requireAuth, requireRole('Payments Officer', 'Admi
   }
   if (instruction.status !== 'pending') {
     res.status(409).json({ message: 'This payment instruction has already received feedback' })
+    return
+  }
+  // Once in iCBS, iCBS pays it and reports back - marking it paid by hand
+  // too would record (and risk making) the payment twice.
+  if (instruction.icbs_pushed_at) {
+    res.status(409).json({ message: 'This payment has been sent to iCBS - its result will come from iCBS' })
     return
   }
 

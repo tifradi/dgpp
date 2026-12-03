@@ -206,12 +206,17 @@ export function PaymentInstructionsList() {
                 </td>
                 <td className="px-4 py-3">
                   {instr.icbsPushedAt ? (
-                    <span className="text-xs font-semibold text-emerald-700" title={new Date(instr.icbsPushedAt).toLocaleString()}>
-                      Sent
+                    <span
+                      className="text-xs font-semibold text-emerald-700"
+                      title={`Sent ${new Date(instr.icbsPushedAt).toLocaleString()} · payment ID ${instr.icbsPaymentId ?? '—'}`}
+                    >
+                      {instr.icbsStatusDescription ?? (instr.icbsStatus === 'OLD' ? 'Loaded' : 'Sent')}
+                      <span className="block font-normal text-ink-muted">Batch {instr.icbsBatchNo}</span>
                     </span>
                   ) : instr.icbsLastError ? (
                     <span className="text-xs font-semibold text-red-600" title={instr.icbsLastError}>
-                      Failed ({instr.icbsPushAttempts}×) - retrying
+                      {instr.icbsBatchNo ? `Failed (${instr.icbsPushAttempts}×) - retrying` : 'Held'}
+                      <span className="block font-normal">{instr.icbsLastError}</span>
                     </span>
                   ) : instr.status === 'pending' ? (
                     <span className="text-xs text-ink-muted">Queued</span>
@@ -222,7 +227,7 @@ export function PaymentInstructionsList() {
                 <td className="px-4 py-3 text-ink-muted">{instr.externalReference ?? '—'}</td>
                 {canMarkPaid && (
                   <td className="px-4 py-3">
-                    {instr.status === 'pending' &&
+                    {instr.status === 'pending' && !instr.icbsPushedAt &&
                       (markingId === instr.id ? (
                         <MarkPaidForm instruction={instr} onPaid={handlePaid} onCancel={() => setMarkingId(null)} />
                       ) : (

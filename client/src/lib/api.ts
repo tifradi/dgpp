@@ -278,8 +278,8 @@ export interface BankBranch {
 export interface Bank {
   id: string
   name: string
-  /** iCBS BEN_BANK code (max 6 chars). */
-  code: string | null
+  /** SWIFT/BIC code, sent to iCBS as SUPPLIER_BIC_CODE. */
+  bicCode: string | null
   createdAt: string
   branches: BankBranch[]
 }
@@ -292,12 +292,12 @@ export function getBank(id: string) {
   return getJson<Bank>(`/api/banks/${id}`)
 }
 
-export function createBank(name: string, code?: string) {
-  return postJsonAuthed<Bank>('/api/banks', { name, code })
+export function createBank(name: string, bicCode?: string) {
+  return postJsonAuthed<Bank>('/api/banks', { name, bicCode })
 }
 
-export function updateBankCode(id: string, code: string) {
-  return putJsonAuthed<Bank>(`/api/banks/${id}`, { code })
+export function updateBankBicCode(id: string, bicCode: string) {
+  return putJsonAuthed<Bank>(`/api/banks/${id}`, { bicCode })
 }
 
 export function createBankBranch(bankId: string, name: string) {
@@ -1276,10 +1276,15 @@ export interface PaymentInstruction {
   feedbackNotes: string | null
   feedbackAt: string | null
   paidDate: string | null
-  /** When the row was copied into iCBS DGPP_INTERFACE (null = not yet). */
+  /** When the payment was sent to iCBS ICBS_PAYMENT_INTERFACE (null = not yet). */
   icbsPushedAt: string | null
   icbsPushAttempts: number
   icbsLastError: string | null
+  icbsBatchNo: number | null
+  icbsPaymentId: number | null
+  /** iCBS STATUS (NEW, then OLD once loaded) and STATUS_DESCRIPTION (PAID, REJECTED...). */
+  icbsStatus: string | null
+  icbsStatusDescription: string | null
   createdAt: string
 }
 
@@ -1350,23 +1355,21 @@ export function getLsmSettlementReport() {
 
 // --- iCBS setup (Administrator) --------------------------------------------
 
-/** iCBS GL / routing codes written on every DGPP_INTERFACE row. */
+/** Values DGPP writes on every ICBS_PAYMENT_INTERFACE line. */
 export interface IcbsCodes {
-  drBusinessUnit: string
-  drAccountCode: string
   drClientNo: string
-  drActivityCode: string
-  drFutureSeg: string
-  crBusinessUnit: string
-  crAccountCode: string
+  drAccountNo: string
+  drAccountType: string
+  drBicCode: string
   crClientNo: string
-  crActivityCode: string
-  benFutureSeg: string
-  paymentMethod: string
-  transactionType: string
-  sourceModule: string
-  wsId: string
+  crAccountNo: string
+  crAccountType: string
+  crBicCode: string
+  paymentSource: string
   currencyCode: string
+  currencyConversionType: string
+  countCategory: string
+  directionCategory: string
   initialStatus: string
   paidStatuses: string
   failedStatuses: string
@@ -1374,8 +1377,10 @@ export interface IcbsCodes {
 
 export interface IcbsSyncResult {
   ranAt: string
-  pushed: number
-  pushFailed: number
+  batchesSent: number
+  paymentsSent: number
+  batchesFailed: number
+  paymentsHeld: number
   completed: number
   failed: number
   skippedReason: string | null
@@ -1384,6 +1389,9 @@ export interface IcbsSyncResult {
 
 export interface IcbsSettings extends IcbsCodes {
   enabled: boolean
+  /** Next BATCH_NO / PAYMENT_ID; null = continue after the highest in iCBS. */
+  nextBatchNo: number | null
+  nextPaymentId: number | null
   missing: (keyof IcbsCodes)[]
   connectionConfigured: boolean
   lastSync: IcbsSyncResult | null
@@ -1391,11 +1399,17 @@ export interface IcbsSettings extends IcbsCodes {
   updatedByName: string | null
 }
 
+export type IcbsSettingsInput = Partial<IcbsCodes> & {
+  enabled?: boolean
+  nextBatchNo?: number | string | null
+  nextPaymentId?: number | string | null
+}
+
 export function getIcbsSettings() {
   return getJson<IcbsSettings>('/api/icbs-settings')
 }
 
-export function saveIcbsSettings(input: Partial<IcbsCodes> & { enabled?: boolean }) {
+export function saveIcbsSettings(input: IcbsSettingsInput) {
   return putJsonAuthed<IcbsSettings>('/api/icbs-settings', input)
 }
 

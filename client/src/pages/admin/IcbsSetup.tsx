@@ -21,85 +21,84 @@ interface FieldDef {
 
 const SECTIONS: { title: string; description: string; fields: FieldDef[] }[] = [
   {
-    title: 'Debit account (funds gold purchases)',
-    description: 'The iCBS account every gold purchase payment is drawn from.',
+    title: 'DR line - account funding gold purchases',
+    description: 'One DR line per batch, for the batch total.',
     fields: [
-      { key: 'drBusinessUnit', label: 'Business unit', column: 'DR_BUSINESS_UNIT', max: 6 },
-      { key: 'drAccountCode', label: 'Account code', column: 'DR_ACCOUNT_CODE', max: 15 },
-      { key: 'drClientNo', label: 'Client no.', column: 'DR_CLIENT_NO', max: 6 },
-      { key: 'drActivityCode', label: 'Activity code', column: 'DR_ACTIVITY_CODE', max: 13 },
-      { key: 'drFutureSeg', label: 'Future segment', column: 'DR_FUTURE_SEG', max: 6 },
+      { key: 'drClientNo', label: 'Client no.', column: 'CLIENT_NO', max: 10 },
+      { key: 'drAccountNo', label: 'Account no.', column: 'ACCOUNT_NO', max: 20 },
+      { key: 'drAccountType', label: 'Account type', column: 'ACCOUNT_TYPE', max: 5 },
+      { key: 'drBicCode', label: 'BIC code', column: 'BIC_CODE', max: 20 },
     ],
   },
   {
-    title: 'Credit side',
-    description: 'GL codes for the credit leg of each payment.',
+    title: 'CR lines - fixed clearing account',
+    description: "One CR line per payment. The seller's own account goes in SUPPLIER_BANK_ACCT_NO.",
     fields: [
-      { key: 'crBusinessUnit', label: 'Business unit', column: 'CR_BUSINESS_UNIT', max: 6 },
-      { key: 'crAccountCode', label: 'Account code', column: 'CR_ACCOUNT_CODE', max: 15 },
-      { key: 'crClientNo', label: 'Client no.', column: 'CR_CLIENT_NO', max: 6 },
-      { key: 'crActivityCode', label: 'Activity code', column: 'CR_ACTIVITY_CODE', max: 13 },
-      { key: 'benFutureSeg', label: 'Beneficiary future segment', column: 'BEN_FUTURE_SEG', max: 6 },
+      { key: 'crClientNo', label: 'Client no.', column: 'CLIENT_NO', max: 10 },
+      { key: 'crAccountNo', label: 'Account no.', column: 'ACCOUNT_NO', max: 20 },
+      { key: 'crAccountType', label: 'Account type', column: 'ACCOUNT_TYPE', max: 5 },
+      { key: 'crBicCode', label: 'BIC code', column: 'BIC_CODE', max: 20 },
     ],
   },
   {
-    title: 'Routing',
-    description: 'How iCBS processes the payment.',
+    title: 'Batch details',
+    description: 'Written on every line.',
     fields: [
-      { key: 'paymentMethod', label: 'Payment method', column: 'PAYMENT_METHOD', max: 15 },
-      { key: 'transactionType', label: 'Transaction type', column: 'TRANSACTION_TYPE', max: 4 },
-      { key: 'sourceModule', label: 'Source module', column: 'SOURCE_MODULE', max: 2 },
-      { key: 'wsId', label: 'Workstation ID', column: 'WS_ID', max: 15 },
-      { key: 'currencyCode', label: 'Currency', column: 'CURRENCY_CODE', max: 3 },
+      { key: 'paymentSource', label: 'Payment source', column: 'PAYMENT_SOURCE', max: 20 },
+      { key: 'currencyCode', label: 'Currency', column: 'CCY', max: 5 },
+      { key: 'currencyConversionType', label: 'Conversion type', column: 'CURRENCY_CONVERSION_TYPE', max: 20 },
+      { key: 'countCategory', label: 'Count category', column: 'COUNT_CATEGORY', max: 30 },
+      { key: 'directionCategory', label: 'Direction category', column: 'DIRECTION_CATEGORY', max: 30 },
     ],
   },
   {
-    title: 'Transaction status',
-    description: 'The TRANSACTION_STATUS DGPP writes, and the values iCBS sets to report the outcome.',
+    title: 'Status',
+    description: 'DGPP writes the first status; iCBS changes it to OLD once loaded and reports the outcome in STATUS_DESCRIPTION.',
     fields: [
-      { key: 'initialStatus', label: 'Status on submission', column: 'TRANSACTION_STATUS', max: 1 },
+      { key: 'initialStatus', label: 'Status on submission', column: 'STATUS', max: 10 },
       {
         key: 'paidStatuses',
-        label: 'Statuses meaning paid',
-        column: 'TRANSACTION_STATUS',
-        max: 50,
-        hint: 'Comma-separated, e.g. P,C. Leave blank until iCBS confirms them - payments then stay pending in DGPP.',
+        label: 'Descriptions meaning paid',
+        column: 'STATUS_DESCRIPTION',
+        max: 100,
+        hint: 'Comma-separated, e.g. PAID.',
       },
       {
         key: 'failedStatuses',
-        label: 'Statuses meaning failed',
-        column: 'TRANSACTION_STATUS',
-        max: 50,
-        hint: 'Comma-separated, e.g. R,F.',
+        label: 'Descriptions meaning failed',
+        column: 'STATUS_DESCRIPTION',
+        max: 100,
+        hint: 'Comma-separated, e.g. REJECTED.',
       },
     ],
   },
 ]
 
 const EMPTY_CODES: IcbsCodes = {
-  drBusinessUnit: '',
-  drAccountCode: '',
   drClientNo: '',
-  drActivityCode: '',
-  drFutureSeg: '',
-  crBusinessUnit: '',
-  crAccountCode: '',
+  drAccountNo: '',
+  drAccountType: 'I',
+  drBicCode: '',
   crClientNo: '',
-  crActivityCode: '',
-  benFutureSeg: '',
-  paymentMethod: '',
-  transactionType: '',
-  sourceModule: '',
-  wsId: '',
+  crAccountNo: '',
+  crAccountType: 'R',
+  crBicCode: '',
+  paymentSource: 'GOLD',
   currencyCode: 'TZS',
-  initialStatus: 'V',
-  paidStatuses: '',
-  failedStatuses: '',
+  currencyConversionType: 'CORPORATE',
+  countCategory: 'OneToMany',
+  directionCategory: 'EXTERNAL',
+  initialStatus: 'NEW',
+  paidStatuses: 'PAID',
+  failedStatuses: 'REJECTED',
 }
 
 function pickCodes(s: IcbsSettings): IcbsCodes {
   return Object.fromEntries(Object.keys(EMPTY_CODES).map((k) => [k, s[k as keyof IcbsCodes] ?? ''])) as unknown as IcbsCodes
 }
+
+const inputClass =
+  'mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 font-mono text-sm outline-none focus:border-navy-700'
 
 function SyncSummary({ sync }: { sync: IcbsSyncResult | null }) {
   if (!sync) return <p className="text-sm text-ink-muted">No sync has run since the server started.</p>
@@ -109,11 +108,18 @@ function SyncSummary({ sync }: { sync: IcbsSyncResult | null }) {
       {sync.error && <p className="mt-1 font-medium text-red-600">Error: {sync.error}</p>}
       {sync.skippedReason && <p className="mt-1 font-medium text-amber-700">Skipped: {sync.skippedReason}</p>}
       {!sync.error && !sync.skippedReason && (
-        <p className="mt-1">
-          Sent to iCBS: <strong>{sync.pushed}</strong>
-          {sync.pushFailed > 0 && <span className="text-red-600"> ({sync.pushFailed} failed - see Payment Instructions)</span>}
-          {' · '}Paid: <strong>{sync.completed}</strong> · Failed: <strong>{sync.failed}</strong>
-        </p>
+        <>
+          <p className="mt-1">
+            Batches sent: <strong>{sync.batchesSent}</strong> ({sync.paymentsSent} payments) · Paid:{' '}
+            <strong>{sync.completed}</strong> · Rejected: <strong>{sync.failed}</strong>
+          </p>
+          {(sync.batchesFailed > 0 || sync.paymentsHeld > 0) && (
+            <p className="mt-1 text-red-600">
+              {sync.batchesFailed > 0 && `${sync.batchesFailed} batch(es) failed and will be retried. `}
+              {sync.paymentsHeld > 0 && `${sync.paymentsHeld} payment(s) held back - see Payment Instructions.`}
+            </p>
+          )}
+        </>
       )}
     </div>
   )
@@ -122,6 +128,8 @@ function SyncSummary({ sync }: { sync: IcbsSyncResult | null }) {
 export function IcbsSetup() {
   const [settings, setSettings] = useState<IcbsSettings | null>(null)
   const [codes, setCodes] = useState<IcbsCodes>(EMPTY_CODES)
+  const [nextBatchNo, setNextBatchNo] = useState('')
+  const [nextPaymentId, setNextPaymentId] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState<null | 'save' | 'toggle' | 'test' | 'sync'>(null)
@@ -129,6 +137,8 @@ export function IcbsSetup() {
   function apply(s: IcbsSettings) {
     setSettings(s)
     setCodes(pickCodes(s))
+    setNextBatchNo(s.nextBatchNo == null ? '' : String(s.nextBatchNo))
+    setNextPaymentId(s.nextPaymentId == null ? '' : String(s.nextPaymentId))
   }
 
   useEffect(() => {
@@ -150,10 +160,12 @@ export function IcbsSetup() {
     }
   }
 
+  const formValues = () => ({ ...codes, nextBatchNo: nextBatchNo.trim() || null, nextPaymentId: nextPaymentId.trim() || null })
+
   function handleSave(e: FormEvent) {
     e.preventDefault()
     void run('save', async () => {
-      apply(await saveIcbsSettings(codes))
+      apply(await saveIcbsSettings(formValues()))
       setNotice('iCBS setup saved.')
     })
   }
@@ -161,7 +173,7 @@ export function IcbsSetup() {
   function handleToggle() {
     if (!settings) return
     void run('toggle', async () => {
-      apply(await saveIcbsSettings({ ...codes, enabled: !settings.enabled }))
+      apply(await saveIcbsSettings({ ...formValues(), enabled: !settings.enabled }))
       setNotice(settings.enabled ? 'Payments to iCBS switched off.' : 'Payments to iCBS switched on.')
     })
   }
@@ -196,7 +208,7 @@ export function IcbsSetup() {
     <>
       <PageHeader
         title="iCBS Setup"
-        description="Codes DGPP writes to iCBS (DGPP_INTERFACE) for every payment instruction. Payments are only sent while this is switched on."
+        description="What DGPP writes to iCBS (ICBS_PAYMENT_INTERFACE). Pending payments are sent as one batch per sync - only while this is switched on."
       />
 
       <div className="mb-6 grid gap-4 md:grid-cols-2">
@@ -211,7 +223,7 @@ export function IcbsSetup() {
             </p>
           )}
           {settings.missing.length > 0 && (
-            <p className="mt-1 text-sm text-amber-700">{settings.missing.length} required code(s) still empty.</p>
+            <p className="mt-1 text-sm text-amber-700">{settings.missing.length} required field(s) still empty.</p>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button
@@ -259,8 +271,9 @@ export function IcbsSetup() {
                     id={f.key}
                     value={codes[f.key]}
                     maxLength={f.max}
+                    required
                     onChange={(e) => setCodes((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                    className="mt-1 w-full rounded-md border border-border bg-surface-alt px-3 py-2 font-mono text-sm outline-none focus:border-navy-700"
+                    className={inputClass}
                   />
                   <p className="mt-1 text-xs text-ink-muted">
                     {f.column} · max {f.max}
@@ -271,6 +284,44 @@ export function IcbsSetup() {
             </div>
           </fieldset>
         ))}
+
+        <fieldset className="rounded-md border border-border bg-surface p-4">
+          <legend className="px-1 text-sm font-semibold text-navy-900">Numbering</legend>
+          <p className="mb-3 text-sm text-ink-muted">
+            DGPP generates BATCH_NO and a unique PAYMENT_ID for every line. Leave blank to continue after the highest number
+            already in iCBS.
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label htmlFor="nextBatchNo" className="text-sm font-medium text-ink">
+                Next batch no.
+              </label>
+              <input
+                id="nextBatchNo"
+                inputMode="numeric"
+                value={nextBatchNo}
+                onChange={(e) => setNextBatchNo(e.target.value.replace(/\D/g, ''))}
+                placeholder="auto"
+                className={inputClass}
+              />
+              <p className="mt-1 text-xs text-ink-muted">BATCH_NO</p>
+            </div>
+            <div>
+              <label htmlFor="nextPaymentId" className="text-sm font-medium text-ink">
+                Next payment ID
+              </label>
+              <input
+                id="nextPaymentId"
+                inputMode="numeric"
+                value={nextPaymentId}
+                onChange={(e) => setNextPaymentId(e.target.value.replace(/\D/g, ''))}
+                placeholder="auto"
+                className={inputClass}
+              />
+              <p className="mt-1 text-xs text-ink-muted">PAYMENT_ID</p>
+            </div>
+          </div>
+        </fieldset>
 
         <div className="flex items-center gap-4">
           <Button type="submit" disabled={busy !== null}>

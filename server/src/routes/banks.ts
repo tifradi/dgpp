@@ -7,8 +7,9 @@ const router = Router()
 interface BankRow {
   id: string
   name: string
-  // iCBS BEN_BANK code (6 chars) - optional until the bank is paid via iCBS.
-  code: string | null
+  // SWIFT/BIC, sent to iCBS as SUPPLIER_BIC_CODE - required before a
+  // payment to this bank can be sent.
+  bic_code: string | null
   created_at: Date
 }
 
@@ -23,7 +24,7 @@ function toBank(row: BankRow, branches: BankBranchRow[]) {
   return {
     id: row.id,
     name: row.name,
-    code: row.code,
+    bicCode: row.bic_code,
     createdAt: row.created_at,
     branches: branches.map((b) => ({ id: b.id, name: b.name })),
   }
@@ -54,21 +55,24 @@ router.get('/:id', async (req, res) => {
   res.json(toBank(bank, branches))
 })
 
-function parseBankCode(code: unknown): { ok: true; value: string | null } | { ok: false; message: string } {
+function parseBicCode(code: unknown): { ok: true; value: string | null } | { ok: false; message: string } {
   if (code === undefined || code === null || (typeof code === 'string' && !code.trim())) return { ok: true, value: null }
-  if (typeof code !== 'string') return { ok: false, message: 'Bank code must be text' }
+  if (typeof code !== 'string') return { ok: false, message: 'BIC code must be text' }
   const value = code.trim().toUpperCase()
-  if (value.length > 6) return { ok: false, message: 'Bank code can be at most 6 characters (iCBS BEN_BANK)' }
+  // SWIFT/BIC: 4 bank + 2 country + 2 location (+ optional 3 branch).
+  if (!/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(value)) {
+    return { ok: false, message: 'BIC code must be 8 or 11 letters/digits (e.g. CORUTZTZ)' }
+  }
   return { ok: true, value }
 }
 
 router.post('/', async (req, res) => {
-  const { name, code } = req.body ?? {}
+  const { name, bicCode } = req.body ?? {}
   if (typeof name !== 'string' || !name.trim()) {
     res.status(400).json({ message: 'Bank name is required' })
     return
   }
-  const parsedCode = parseBankCode(code)
+  const parsedCode = parseBicCode(bicCode)
   if (!parsedCode.ok) {
     res.status(400).json({ message: parsedCode.message })
     return
@@ -82,26 +86,26 @@ router.post('/', async (req, res) => {
     return
   }
 
-  const bank: BankRow = { id: nextId(), name: name.trim(), code: parsedCode.value, created_at: new Date() }
+  const bank: BankRow = { id: nextId(), name: name.trim(), bic_code: parsedCode.value, created_at: new Date() }
   await db('banks').insert(bank)
   res.status(201).json(toBank(bank, []))
 })
 
-/** Sets/clears the bank's iCBS code. */
+/** Sets/clears the bank's SWIFT/BIC code. */
 router.put('/:id', async (req, res) => {
   const bank = await db<BankRow>('banks').where({ id: req.params.id }).first()
   if (!bank) {
     res.status(404).json({ message: 'Bank not found' })
     return
   }
-  const parsedCode = parseBankCode(req.body?.code)
+  const parsedCode = parseBicCode(req.body?.bicCode)
   if (!parsedCode.ok) {
     res.status(400).json({ message: parsedCode.message })
     return
   }
-  await db('banks').where({ id: bank.id }).update({ code: parsedCode.value })
+  await db('banks').where({ id: bank.id }).update({ bic_code: parsedCode.value })
   const branches = await db<BankBranchRow>('bank_branches').where({ bank_id: bank.id }).orderBy('name', 'asc')
-  res.json(toBank({ ...bank, code: parsedCode.value }, branches))
+  res.json(toBank({ ...bank, bic_code: parsedCode.value }, branches))
 })
 
 router.post('/:id/branches', async (req, res) => {
